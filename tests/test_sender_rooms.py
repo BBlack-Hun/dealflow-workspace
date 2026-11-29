@@ -518,6 +518,120 @@ def test_board_shows_pick_buttons_for_sourcing_only_from_two(
                                           ("vc", str(team["ok"].id))}
 
 
+# ── 명단에 방 이름이 적힌 분은 다른 제목 하나가 걸려도 저절로 확정하지 않는다(11/29) ──
+#
+# 사용자: "등록된 카톡방 이름으로 검색했을때는 일치하는 방이 나오는데 … 이름으로만
+# 나오는 방에 매칭 되게끔 보이거든?" 발송기는 적힌 이름으로 못 찾으면 이름만으로 다시
+# 찾고, 결과 줄을 못 읽는 PC 는 그때 맨 위 방 하나만 올린다 — 후보가 늘 하나라 적힌
+# 이름과 다른 방이 저절로 확정됐다. `후보가 1개면 그걸로`(11/10)는 명단에 방 이름이
+# 없던 때의 결정이라, 이름이 없는 분은 그대로다
+# (`test_a_single_sourcing_candidate_is_confirmed_in_the_sender_table_only`).
+
+def test_a_single_title_unlike_the_listed_name_stays_a_candidate(
+        client, db, users, team, sourcing):
+    from app.models import SendItem, SourcingContact
+    from app.services import sender_rooms
+
+    person = sourcing["room"]                       # 명단의 방 이름 = SRC_OWN
+    job = sender_rooms.queue_check(db, users["u2"])
+    item_id = _sourcing_item(job, person).id
+    _report(client, item_id, verify_result="ambiguous", status="failed",
+            candidates=["홍소싱 다른 팀원 방"])
+    db.expire_all()
+    row = sender_rooms.row_of(db, users["u2"].id, person.id, sourcing=True)
+    assert (row.verified, row.room_name) == (0, None)
+    assert sender_rooms.candidates(row) == ["홍소싱 다른 팀원 방"]
+    item = db.get(SendItem, item_id)
+    assert item.status == "failed" and "명단의 카톡방 이름과 다른 방" in item.error
+    # 명단의 줄은 그대로 — 그 계정은 확정 전까지 명단 이름으로 보낸다.
+    assert db.get(SourcingContact, person.id).kakao_room_name == SRC_OWN
+    assert sender_rooms.sourcing_rooms_for(db, users["u2"].id, [person]) == {}
+
+    # 하나뿐이어도 고르는 단추가 선다 — 팀 현황 판 · 딜 소싱 화면 · 카톡방 찾기 화면.
+    line = next(r for r in sender_rooms.board(db, users["u2"])["rows"]
+                if (r["kind"], r["contact_id"]) == ("sourcing", person.id))
+    assert line["choose"] and line["state"] == sender_rooms.PICKS
+    assert line["state_label"] == "명단 이름과 다른 방 1개 — 맞으면 확정해 주세요"
+    assert line["own_room"] == SRC_OWN
+    view = sender_rooms.sourcing_view(db, users["u2"].id)[person.id]
+    assert view["choose"] and view["state_label"] == line["state_label"]
+
+    _login(client, "01000000002")
+    cell = _cell(client.get("/sourcing", params={"tab": GROUP}).text, person.id)
+    assert f'action="/sourcing/{person.id}/room-confirm"' in cell
+    assert 'value="홍소싱 다른 팀원 방"' in cell and SRC_OWN in cell
+    rooms = _cell(client.get("/sourcing/rooms").text, person.id)
+    assert f'action="/sourcing/{person.id}/room-confirm"' in rooms
+    assert "홍소싱 다른 팀원 방" in rooms and SRC_OWN in rooms
+    board = client.get("/team/sender-rooms").text
+    assert re.search(rf'action="/team/sender-rooms/{person.id}/confirm"[^<]*<input[^>]*>\s*'
+                     r'<input type="hidden" name="kind" value="sourcing">', board)
+
+    # 사람이 고르면 확정된다 — 그 뒤 같은 제목이 다시 걸리면 그대로 둔다.
+    assert client.post(f"/sourcing/{person.id}/room-confirm",
+                       data={"tab": GROUP, "room": "홍소싱 다른 팀원 방"},
+                       headers={"Accept": "application/json"}).status_code == 200
+    db.expire_all()
+    row = sender_rooms.row_of(db, users["u2"].id, person.id, sourcing=True)
+    assert (row.verified, row.room_name) == (1, "홍소싱 다른 팀원 방")
+    again = sender_rooms.queue_sourcing(db, users["u2"], [person])
+    db.commit()
+    again_id = _sourcing_item(again, person).id
+    _report(client, again_id, verify_result="ambiguous", status="failed",
+            candidates=["홍소싱 다른 팀원 방"])
+    db.expire_all()
+    row = sender_rooms.row_of(db, users["u2"].id, person.id, sourcing=True)
+    assert (row.verified, row.room_name) == (1, "홍소싱 다른 팀원 방")
+    assert db.get(SendItem, again_id).status == "sent"
+
+
+def test_a_single_title_equal_to_the_listed_name_is_still_confirmed(
+        client, db, users, team, sourcing):
+    """적힌 이름 그대로 걸리면 확인됨 · 공백만 다른 제목 하나도 같은 방이다(읽은 글자로 담는다)."""
+    from app.models import SendItem
+    from app.services import sender_rooms
+
+    person = sourcing["room"]
+    job = sender_rooms.queue_check(db, users["u2"])
+    item_id = _sourcing_item(job, person).id
+    _report(client, item_id, found_room=SRC_OWN, candidates=[SRC_OWN])
+    db.expire_all()
+    row = sender_rooms.row_of(db, users["u2"].id, person.id, sourcing=True)
+    assert (row.verified, row.room_name) == (1, SRC_OWN)
+
+    spaced = SRC_OWN.replace(" ", "  ", 1)
+    again = sender_rooms.queue_sourcing(db, users["u2"], [person])
+    db.commit()
+    again_id = _sourcing_item(again, person).id
+    _report(client, again_id, verify_result="ambiguous", status="failed", candidates=[spaced])
+    db.expire_all()
+    row = sender_rooms.row_of(db, users["u2"].id, person.id, sourcing=True)
+    assert (row.verified, row.room_name) == (1, spaced)
+    assert db.get(SendItem, again_id).status == "sent"
+
+
+def test_an_auto_confirmed_title_unlike_the_listed_name_is_not_replaced_by_another(
+        client, db, users, team, sourcing):
+    """확정해 둔 제목이 안 걸리고 다른 하나가 걸렸다 — 명단에 이름이 있는 분은 그 하나로
+    바꾸지 않는다(이름이 없는 분은 바꾼다 —
+    `test_a_new_single_sourcing_room_replaces_a_title_no_longer_found`)."""
+    from app.models import SenderRoom
+    from app.services import sender_rooms
+
+    person = sourcing["room"]
+    db.add(SenderRoom(sender_user_id=users["u2"].id, sourcing_contact_id=person.id,
+                      room_name="예전 제목", verified=1, candidates='["예전 제목"]',
+                      checked_at="2026-11-01"))
+    db.commit()
+    job = sender_rooms.queue_check(db, users["u2"])
+    _report(client, _sourcing_item(job, person).id, verify_result="ambiguous",
+            status="failed", candidates=["바뀐 제목"])
+    db.expire_all()
+    row = sender_rooms.row_of(db, users["u2"].id, person.id, sourcing=True)
+    assert (row.verified, row.room_name) == (0, None)
+    assert sender_rooms.candidates(row) == ["바뀐 제목"]
+
+
 # ── 보내는 계정으로 연 딜 소싱 화면 — 그 계정 전용 제목이 카톡방 칸에 선다(11/11) ──
 #
 # 사용자: 보내는 계정으로 [방 후보 찾기]를 했는데 "결과가 화면에 안 보임". 찾은 제목은
