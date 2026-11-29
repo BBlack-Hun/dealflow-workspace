@@ -46,6 +46,13 @@
   (사용자 결정 2026-11-10 — `sourcing_rooms` 머리말). 사람이 [이 방으로 확정] 을
   누른 것과 같은 길(`confirm`)이다. 둘 이상일 때만 사람이 고른다. 투자사 담당자
   줄은 그대로다(제목이 다르면 하나뿐이어도 후보만).
+  - ★ **명단에 방 이름이 적혀 있는 분은 다르다**(2026-11-29) — 하나뿐인 제목이 그
+    이름과 다르면 **확정하지 않고 후보로만** 둔다(`_differs_from_list`). 위 결정은
+    명단에 방 이름이 하나도 없던 때의 것이다. 발송기는 적힌 이름으로 못 찾으면
+    **이름만으로** 다시 찾는데(`agent/main.py: _verify_items`), 결과 줄을 못 읽는
+    PC 는 그때 **맨 위 방 하나**만 올린다 — 후보가 늘 하나라, 적힌 이름과 다른 방
+    (다른 팀원과의 방 · 이름이 같은 다른 분의 방)이 저절로 확정됐다. 맞는 방인지는
+    사람이 명단의 이름과 견주어 고른다.
 - 그 계정이 딜 소싱 분께 보낼 때(자동화 · 손으로 보내는 딜 소싱 제안) 확인된
   제목이 먼저, 없으면 명단의 방 이름(`sourcing_rooms_for`).
 
@@ -65,7 +72,7 @@ from sqlalchemy.orm import Session
 from .. import clock
 from ..models import (SENDER_ROOM_TOPIC, SendItem, SendJob, SenderRoom,
                       SourcingContact, User, VcContact)
-from . import edit_log, room_unchecked, sheet_owner
+from . import edit_log, room_name, room_unchecked, sheet_owner
 
 #: 줄의 상태 — 화면이 이 말을 그대로 적는다.
 CONFIRMED = "confirmed"
@@ -361,6 +368,8 @@ def apply_result(db: Session, item: SendItem, body, verdict: str) -> None:
       확정(`confirm` — 사용자 결정 2026-11-10). 같은 제목의 방이 여럿이면 거기서
       막혀 아래로 간다. 확정해 둔 제목이 이번에 안 걸리고 다른 하나가 걸려도 그
       하나로 바꾼다 — 예전에도 확정해 둔 제목이 안 걸리면 확정을 거뒀다.
+      ★ **명단에 방 이름이 적힌 분은 그 하나가 적힌 이름과 다르면 확정하지 않는다**
+      (`_differs_from_list` — 모듈 머리말). 후보로만 담고 사람이 고른다.
     - 그 밖(제목이 다르다 · 같은 제목이 여럿) → 후보만, 사람이 고른다.
     - (0.11.16) 하나도 못 찾았고 발송기가 **검색 결과를 못 읽었다**고 알려 왔으면
       (`room_unchecked.note`) `못 찾음` 이 아니라 **확인 못 함**으로 적는다 — 사유 글과
@@ -404,7 +413,9 @@ def apply_result(db: Session, item: SendItem, body, verdict: str) -> None:
         item.sent_at = clock.now_iso()
         item.error = None
         return
-    if sourcing and len(set(rooms)) == 1 and _confirm_single(db, item, contact, rooms[0]):
+    differs = sourcing and _differs_from_list(rooms, own)
+    if (sourcing and not differs and len(set(rooms)) == 1
+            and _confirm_single(db, item, contact, rooms[0])):
         item.status = "sent"
         item.sent_at = clock.now_iso()
         item.error = None
@@ -414,7 +425,10 @@ def apply_result(db: Session, item: SendItem, body, verdict: str) -> None:
     item.status = "failed"
     item.sent_at = None
     unchecked = "" if rooms else room_unchecked.note(body)
-    if rooms:
+    if differs:
+        item.error = ("명단의 카톡방 이름과 다른 방이 걸렸습니다 — 맞는 방이면 딜 소싱 → "
+                      "카톡방 찾기에서 [이 카톡방으로 확정]을 누르세요")
+    elif rooms:
         item.error = (f"보내는 계정 카톡의 제목이 다릅니다 — 후보 {len(rooms)}개, "
                       "팀 현황 → 보내는 계정 방 제목에서 고르세요")
     elif unchecked:
@@ -423,6 +437,18 @@ def apply_result(db: Session, item: SendItem, body, verdict: str) -> None:
         item.error = unchecked
     else:
         item.error = "보내는 계정 카톡에서 이 카톡방을 찾지 못했습니다"
+
+
+def _differs_from_list(rooms: List[str], own: str) -> bool:
+    """딜 소싱 분의 **하나뿐인 후보가 명단에 적힌 방 이름과 다른가** — 다르면 저절로
+    확정하지 않고 사람이 고른다(모듈 머리말 ★).
+
+    명단에 이름이 없으면 견줄 것이 없다 — 예전처럼 하나면 확정한다(거짓). 견주는 것은
+    공백 · 자모 조합만 맞춘 글자다(`room_name.same_title` — 담당자 줄 방 확인과 같다).
+    후보가 여럿이면 어차피 사람이 고르므로 묻지 않는다(거짓).
+    """
+    titles = set(rooms)
+    return bool(own) and len(titles) == 1 and not room_name.same_title(rooms[0], own)
 
 
 def _confirm_single(db: Session, item: SendItem, person: SourcingContact,
@@ -492,16 +518,24 @@ def state_of(row: Optional[SenderRoom]) -> str:
     return UNCHECKED if unchecked_note(row) else NOT_FOUND
 
 
-def _view(row: Optional[SenderRoom], sourcing: bool) -> dict:
-    """한 줄의 상태 · 후보 — 팀 현황 판(`board`)과 딜 소싱 화면(`sourcing_view`)이 같이 쓴다."""
+def _view(row: Optional[SenderRoom], sourcing: bool, own: str = "") -> dict:
+    """한 줄의 상태 · 후보 — 팀 현황 판(`board`)과 딜 소싱 화면(`sourcing_view`)이 같이 쓴다.
+
+    `own` 은 명단에 적힌 방 이름이다(딜 소싱 분만 본다 — `_differs_from_list`).
+    """
     state = state_of(row)
     picks = candidates(row)
     # 딜 소싱 분은 **둘 이상일 때만 고른다** — 하나뿐이면 찾을 때 확정된다
     # (`apply_result`). 하나뿐인데 확정 안 된 줄(같은 제목이 여럿 · 확정을 거둠 ·
     # 이 결정 전에 담긴 후보)에는 고르는 단추 · `골라 주세요` 를 안 세운다.
-    choose = not sourcing or len(set(picks)) > 1
+    # ★ 하나뿐이어도 **명단에 적힌 방 이름과 다른 제목**이면 고른다 — 그 줄은 다시
+    #   찾아도 저절로 확정되지 않는다(`apply_result`). 단추가 없으면 확정할 길이 없다.
+    differs = sourcing and _differs_from_list(picks, (own or "").strip())
+    choose = not sourcing or len(set(picks)) > 1 or (differs and len(picks) == 1)
     label = STATE_LABELS[state].format(n=len(picks))
-    if state == PICKS and not choose:
+    if state == PICKS and differs and choose:
+        label = "명단 이름과 다른 방 1개 — 맞으면 확정해 주세요"
+    elif state == PICKS and not choose:
         label = ("같은 제목의 카톡방이 여럿 — 확정 불가" if len(picks) > 1
                  else "후보 1개 — 다시 확인하면 확정됩니다")
     return {
@@ -528,7 +562,12 @@ def sourcing_view(db: Session, sender_id: int) -> Dict[int, dict]:
         select(SenderRoom).where(SenderRoom.sender_user_id == sender_id,
                                  SenderRoom.sourcing_contact_id.isnot(None))
     ).scalars().all()
-    return {r.sourcing_contact_id: _view(r, sourcing=True) for r in rows}
+    # 명단에 적힌 방 이름 — 하나뿐인 후보가 그 이름과 다르면 고르는 단추를 세운다(`_view`).
+    own = dict(db.execute(
+        select(SourcingContact.id, SourcingContact.kakao_room_name)).all()) if rows else {}
+    return {r.sourcing_contact_id: _view(r, sourcing=True,
+                                         own=own.get(r.sourcing_contact_id) or "")
+            for r in rows}
 
 
 def board(db: Session, sender: User) -> dict:
@@ -556,7 +595,8 @@ def board(db: Session, sender: User) -> dict:
             "name": contact.name,
             "firm": contact.firm or "",
             "own_room": (contact.kakao_room_name or "").strip(),
-            **_view(row, sourcing=kind == "sourcing"),
+            **_view(row, sourcing=kind == "sourcing",
+                    own=(contact.kakao_room_name or "") if kind == "sourcing" else ""),
         })
     order = {PICKS: 0, UNCHECKED: 1, NOT_FOUND: 2, NEVER: 3, CONFIRMED: 4}
     out.sort(key=lambda r: (order[r["state"]], r["owner"], r["name"]))

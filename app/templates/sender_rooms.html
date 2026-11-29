@@ -84,7 +84,7 @@
             <span class="room-badge ok">✓ 이 제목으로 보냄</span>
             {% elif p.same %}
             <span class="room-badge warn">같은 제목의 카톡방이 여럿 — 확정 불가</span>
-            {% elif r.choose %}{# 딜 소싱 분은 둘 이상일 때만 고른다(`sender_rooms.board`) #}
+            {% elif r.choose %}{# 딜 소싱 분은 둘 이상이거나, 하나뿐이어도 명단 이름과 다를 때 고른다(`sender_rooms._view`) #}
             <form method="post" action="/team/sender-rooms/{{ r.contact_id }}/confirm" class="inline-form">
               <input type="hidden" name="sender_id" value="{{ board.sender_id }}">
               <input type="hidden" name="kind" value="{{ r.kind }}">
