@@ -1842,6 +1842,11 @@ td.cell.save-failed { background: #fdecec; }
 .meeting-when form { display: flex; flex-direction: column; align-items: flex-start;
   gap: 4px; margin-top: 4px; }
 .meeting-when input { width: 100%; box-sizing: border-box; font-size: 12px; }
+.meeting-when input[type="checkbox"] { width: auto; }
+.meeting-place summary { font-size: 12px; }
+/* 미팅 장소(0140) — 스타트업 주소 칸은 `스타트업에서 미팅` 을 체크해야 보인다.
+   안 체크한 미팅은 투자사 주소가 장소라 적을 것이 없다. */
+form:not(:has(input[name="at_startup"]:checked)) .startup-place-field { display: none; }
 .followup-strip { border-left: 4px solid var(--brand); }
 /* ── 한 줄 입력 폼(주간 업무·반복 업무·규칙 추가) ──────────────────────
    라벨이 붙은 칸과 안 붙은 버튼을 같은 줄에 세우는 자리다.

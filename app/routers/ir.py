@@ -737,6 +737,10 @@ def create_meeting(
     # 대면인가 화상인가. **비워 둘 수 있다** — 아직 안 정한 단계가 실제로 있고,
     # 둘 중 하나를 고르게 하면 안 정한 미팅이 `대면` 으로 적혀 나간다.
     meet_mode: str = Form(""),
+    # 어디서 만나나. 기본은 투자사 쪽(체크 안 함) — 가끔 스타트업 쪽에서 만나면
+    # 체크하고 그 주소를 적는다. 캘린더 장소가 그 주소로 바뀐다.
+    at_startup: str = Form(""),
+    place: str = Form(""),
     company_name: str = Form(""),
     note: str = Form(""),
     db: Session = Depends(get_db),
@@ -758,11 +762,35 @@ def create_meeting(
                    # 모르는 값은 **빈 채로** 둔다 — 아무거나 골라 넣으면
                    # 그 말이 캘린더 제목에 실려 나간다.
                    meet_mode=meet_mode if meet_mode in pipeline.MEETING_MODES else None,
+                   **_meeting_place(at_startup, place),
                    note=note.strip() or None))
     # 미팅이 잡혔으면 답이 온 것이다.
     cadence.stop_on_reaction(db, contact.id, "미팅이 잡혔습니다")
     db.commit()
     return RedirectResponse("/ir?msg=미팅을 등록했습니다", status_code=303)
+
+
+def _meeting_place(at_startup: str, place: str) -> dict:
+    """체크 칸과 주소 칸 → 미팅의 두 칸. 체크를 풀면 주소도 지운다 — 남겨 두면
+    다음에 체크할 때 옛 주소가 그대로 캘린더 장소로 나간다."""
+    on = bool((at_startup or "").strip())
+    return {"at_startup": 1 if on else 0,
+            "place": (" ".join((place or "").split()) or None) if on else None}
+
+
+@router.post("/ir/meetings/{meeting_id}/place", include_in_schema=False)
+def set_meeting_place(meeting_id: int, at_startup: str = Form(""), place: str = Form(""),
+                      db: Session = Depends(get_db),
+                      user: User = Depends(get_current_user)):
+    """잡아 둔 미팅을 **스타트업에서 만나는지** 고친다. 등록 때와 같은 규칙이다.
+    이미 구글 캘린더에 저장한 일정은 앱이 못 고친다(`set_meeting_time` 과 같다)."""
+    meeting = _owned_meeting(db, meeting_id, user)
+    for key, value in _meeting_place(at_startup, place).items():
+        setattr(meeting, key, value)
+    db.commit()
+    return RedirectResponse(
+        "/ir?msg=미팅 장소를 바꿨습니다 — 구글 캘린더에 이미 넣었다면 그 일정도 고쳐 주세요#meetings",
+        status_code=303)
 
 
 @router.post("/ir/meetings/{meeting_id}/mode", include_in_schema=False)

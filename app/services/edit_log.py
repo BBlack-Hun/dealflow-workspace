@@ -520,7 +520,7 @@ VALUE_FIELDS = frozenset({
     "is_active", "is_hidden", "is_deal_list", "is_top_deal", "enabled",
     "channel_kakao", "channel_email", "channel_sms", "room_verified", "kakao_joined",
     "can_view_consulting", "can_auto_attach_ir", "can_export_companies",
-    "contract_received", "contract_done", "followup_done", "skip_weekend",
+    "contract_received", "contract_done", "followup_done", "skip_weekend", "at_startup",
     "weekly_goal_sends", "from_hour", "until_hour", "max_per_day",
     # 계정마다 하루 발송 상한(`services/send_guard.py`) — 잘못 낮추면 그 계정의
     # 발송이 조용히 다음 날로 밀린다. 숫자 하나라 값을 남긴다.
@@ -604,6 +604,7 @@ FIELD_LABELS = {
     "contract_status": "계약 상태", "funding_status": "투자 상태",
     "contract_done_at": "계약 완료로 바뀐 날",
     "outcome": "결과", "meet_mode": "미팅 방식", "kind": "종류",
+    "at_startup": "스타트업에서 미팅", "place": "미팅 장소",
     "enabled": "켜짐", "firm_type": "기관 유형", "variant": "탭",
     "vc_contact_id": "투자사 관리 현황 연결", "participation": "참여",
     # `Series A 이상 딜 소싱` 탭 — 시트 머리글 그대로.

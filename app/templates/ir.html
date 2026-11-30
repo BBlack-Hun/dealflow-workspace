@@ -838,6 +838,16 @@
         </select></label>
       <label class="field inline-field"><span>대상 기업 (선택)</span>
         <input type="text" name="company_name" placeholder="샘플애그"></label>
+      {#
+        **어디서 만나나.** 기본은 투자사 쪽이다 — 구글 캘린더 장소가 담당자 주소
+        (비었으면 같은 투자사 다른 줄의 주소)가 된다. 가끔 스타트업 쪽에서 만나면
+        체크하고 그 주소를 적는다(IR 기업 현황에는 기업 주소 칸이 없다).
+        주소 칸은 체크해야 보인다(`app.css` 의 `.startup-place-field`).
+      #}
+      <label class="field inline-field check-field">
+        <input type="checkbox" name="at_startup" value="1"> 스타트업에서 미팅</label>
+      <label class="field inline-field startup-place-field"><span>스타트업 주소</span>
+        <input type="text" name="place" placeholder="캘린더 장소로 들어갑니다"></label>
       <button class="primary-btn inline" type="submit">등록</button>
     </form>
     <p class="hint">
@@ -947,7 +957,19 @@
             </select>
           </form>
         </td>
-        <td>{{ m.company_name }}</td>
+        <td>{{ m.company_name }}
+          {# 어디서 만나나 — 기본은 투자사 쪽. 날짜 [변경] 과 같은 모양으로 접어 둔다.
+             체크하면 캘린더 장소가 투자사 주소 대신 적은 스타트업 주소가 된다. #}
+          <details class="meeting-when meeting-place">
+            <summary class="linkbtn" title="미팅 장소 바꾸기 — 기본은 투자사 주소입니다">장소: {% if m.at_startup %}스타트업{% if m.place %} <span class="muted">{{ m.place }}</span>{% endif %}{% else %}투자사{% endif %}</summary>
+            <form method="post" action="/ir/meetings/{{ m.id }}/place">
+              <label class="check-field"><input type="checkbox" name="at_startup" value="1"
+                     {% if m.at_startup %}checked{% endif %}> 스타트업에서 미팅</label>
+              <span class="startup-place-field"><input type="text" name="place" value="{{ m.place }}"
+                     placeholder="스타트업 주소" aria-label="{{ m.name }} 미팅 스타트업 주소"></span>
+              <button class="linkbtn" type="submit">저장</button>
+            </form>
+          </details></td>
         <td class="num">{{ m.raise_target }}</td>
         <td class="num">{% if m.days_left is not none %}{{ m.days_left }}일{% endif %}</td>
         <td class="row-acts">
