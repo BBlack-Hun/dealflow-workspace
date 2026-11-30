@@ -1090,7 +1090,7 @@ class MemoIntroIn(BaseModel):
 @router.post("/memo-intro")
 def memo_intro_apply(body: MemoIntroIn, db: Session = Depends(get_db),
                      user: User = Depends(get_current_user)):
-    """탭의 딜소개 메모를 활동 이력으로 옮긴다(#52 — `services/memo_intro.py`).
+    """탭의 딜소개 · IR 요청 메모를 활동 이력으로 옮긴다(#52 — `services/memo_intro.py`).
 
     `confirm` 없이 부르면 무엇을 적고 거두는지만 돌려준다.
 

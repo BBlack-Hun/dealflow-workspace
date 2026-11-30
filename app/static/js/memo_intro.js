@@ -1,13 +1,14 @@
-// 딜소개 메모 → 활동 이력 (#52) — 투자사 관리 현황 탭 툴바의 단추.
+// 딜소개·IR 메모 → 활동 이력 (#52) — 투자사 관리 현황 탭 툴바의 단추.
 //
-// 그룹웨어로 안 보내고 탭의 `N월 1차 딜소개` 칸에 메모로 적는 탭이 있다. 그
-// 메모의 회차를 손으로 보낸 기록으로 옮긴다(`services/memo_intro.py`).
+// 그룹웨어로 안 보내고 탭의 `N월 1차 딜소개` · `N월 IR 요청` 칸에 메모로 적는
+// 탭이 있다. 그 메모의 회차를 손으로 적은 기록(딜소개 · IR 요청)으로 옮긴다
+// (`services/memo_intro.py`).
 //   ① 세어 본다 — `confirm` 없이 불러 새로 적을 회차 · 이미 있음 · 건너뜀 ·
 //      거둘 줄을 받아 온다. 이때 서버는 아무 것도 안 쓴다.
 //   ② 묻고 반영한다 — [확인] 을 누르면 그때 `confirm: true` 로 보낸다.
 (function () {
   var button = document.getElementById("memo-intro-btn");
-  if (!button) return;                  // 딜소개 칸이 없는 탭 · 남의 탭
+  if (!button) return;                  // 딜소개 · IR 요청 칸이 없는 탭 · 남의 탭
 
   var sheet = button.getAttribute("data-sheet") || "";
   var url = "/api/contacts/memo-intro";
@@ -35,8 +36,9 @@
   }
 
   function planText(p) {
-    var lines = ["딜소개 메모를 활동 이력에 반영합니다 (" +
-                 String(p.start || "").slice(0, 7) + " 이후 회차만, 리마인드는 안 잡힘).", ""];
+    var lines = ["딜소개·IR 요청 메모를 활동 이력에 반영합니다 (" +
+                 String(p.start || "").slice(0, 7) + " 이후 회차만, 리마인드는 안 잡힘).",
+                 "IR 요청 칸은 '전달' 이 붙은 기업만 IR 요청으로 옮깁니다.", ""];
     lines.push("· 새로 적을 회차 " + p.add.length + "줄");
     lines = lines.concat(list(p.rounds || [], function (r) {
       return r.column + " " + r.day + " — " + r.people + "명";
@@ -50,8 +52,8 @@
     if (p.no_company.length) lines = lines.concat(["  기업 없음:"], list(p.no_company, where));
     lines.push("· 거둘 줄(메모에서 지워진 회차) " + p.retract.length + "줄");
     lines = lines.concat(list(p.retract, function (r) {
-      return (r.name || "(이름 없음)") + " · " + r.day + " · " +
-        ((r.companies || []).join(", ") || (r.count + "개사"));
+      return (r.name || "(이름 없음)") + " · " + (r.kind === "ir_request" ? "IR 요청 · " : "") +
+        r.day + " · " + ((r.companies || []).join(", ") || (r.count + "개사"));
     }));
     return lines.join("\n");
   }
@@ -81,7 +83,7 @@
         }
         window.location.href = window.location.pathname + "?sheet=" +
           encodeURIComponent(sheet) + "&msg=" +
-          encodeURIComponent("딜소개 메모 반영: " + out.d.note);
+          encodeURIComponent("딜소개·IR 메모 반영: " + out.d.note);
       }).catch(function () { alert("반영 요청 오류"); reset(); });
     }).catch(function () { alert("반영 요청 오류"); reset(); });
   });

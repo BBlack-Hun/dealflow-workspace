@@ -194,9 +194,14 @@ def rows(db: Session, user_id: Optional[int], today: date) -> Tuple[List[dict], 
     acts = db.execute(select(ContactActivity).where(
         ContactActivity.kind.in_(("ir_request", mk.DONE, mk.SET, mk.LEGACY)),
         ContactActivity.undone_at.is_(None))).scalars()
+    from . import memo_intro        # 그 모듈이 `memo_delivered` → 이 모듈을 부른다 — 순환을 피한다
     for a in acts:
         contact = contacts.get(a.contact_id)
         if contact is None:
+            continue
+        # 탭 IR 요청 칸의 `…전달` 을 옮긴 줄(`memo_intro`)은 위 명단 기록 줄과 같은 일이다 —
+        # 또 실으면 같은 쌍이 `시트 이력` 으로 한 번 더 서고 요청 수가 늘어난다.
+        if a.kind == "ir_request" and memo_intro.is_memo(a.batch_key):
             continue
         day = (a.happened_at or "")[:10] or (a.month or "")
         ids = [index.find(n)[0] for n in a.companies]

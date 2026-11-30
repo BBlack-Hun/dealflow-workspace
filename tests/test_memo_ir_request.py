@@ -1,0 +1,312 @@
+"""IR 요청 메모 → IR 요청 기록 (#52 확장 — `services/memo_intro.py`).
+
+탭의 `N월 IR 요청` 칸 메모 중 **`전달` 이 붙은 기업**이 [딜소개·IR 메모 → 활동
+이력] 단추로 손으로 적은 IR 요청 줄(`kind="ir_request"`, `source="manual"`)이 되어
+월간 스타트업 발송(`ir_monthly.monthly_requests`)에 잡히는지를 잠근다(사용자 결정
+2026-11-30 — `전달` 이 실제로 전달했다는 표시).
+
+  1. `전달` 붙은 기업만 → `ir_request` 줄 · 월간 스타트업 발송이 센다
+  2. `전달` 없는 회차 · `미전달` · `전달 예정` 은 안 적힘
+  3. 시트에서 옮겨 온 같은 IR 요청 줄이 있으면 `already`
+  4. 메모에서 지우면 그 IR 줄만 거두고 딜소개 줄은 그대로
+  5. 칸 고르기 · 단추 — IR 칸만 있는 탭에도 선다 · 안내전화 칸은 안 읽음
+  6. 목록 · 되돌리기 화면의 이름 · 다른 화면(미팅 없음 · 업무 보고 전달 수 · 단계)
+
+이름 · 회사는 전부 지어낸 것이다(공개 저장소).
+"""
+from __future__ import annotations
+
+import json
+from datetime import date
+
+import pytest
+
+from app.services import manual_send, memo_intro
+
+from .conftest import DEMO_PASSWORD
+
+SHEET = "투자사 IR 시험 탭"
+TODAY = date(2026, 10, 18)
+INTRO = "10월 1차 딜소개"
+IR = "10월 IR 요청"
+
+
+@pytest.fixture()
+def tab(db, users):
+    """u1 의 탭 — 10월 딜소개 · 10월 IR 요청 · IR 요청기업 안내전화 · 10월 미팅 칸."""
+    from app.models import ContactColumn, SheetOwner, VcContact
+    from app.services import contact_columns as cc
+
+    db.add(SheetOwner(label=SHEET, user_id=users["u1"].id,
+                      layout=cc.INVESTOR_MONTHLY))
+    cols = {}
+    for pos, label in enumerate((INTRO, IR, "10월 IR 요청기업 미팅 안내전화",
+                                 "10월 미팅")):
+        cols[label] = ContactColumn(sheet=SHEET, label=label, position=pos, is_hidden=0)
+        db.add(cols[label])
+    people = {}
+    for name in ("가담당", "나담당"):
+        people[name] = VcContact(user_id=users["u1"].id, source_sheet=SHEET,
+                                 name=name, firm="가나벤처스")
+        db.add(people[name])
+    db.commit()
+    return {"cols": cols, **people}
+
+
+def _memo(db, tab, person, values):
+    from app.services import contact_columns as cc
+
+    person.notes = json.dumps(
+        {cc.note_key(tab["cols"][k].id): v for k, v in values.items()},
+        ensure_ascii=False)
+    db.commit()
+
+
+def _plan(db):
+    return memo_intro.plan(db, SHEET, today=TODAY)
+
+
+def _run(db):
+    p = _plan(db)
+    memo_intro.apply(db, p)
+    db.commit()
+    return p
+
+
+def _acts(db, kind=None):
+    from app.models import ContactActivity
+
+    q = db.query(ContactActivity).order_by(ContactActivity.id)
+    if kind:
+        q = q.filter(ContactActivity.kind == kind)
+    return q.all()
+
+
+# ── 1. `전달` 붙은 기업 → ir_request 줄 · 월간 스타트업 발송 ─────────────────
+
+def test_only_delivered_companies_become_manual_ir_request_rows(db, tab):
+    _memo(db, tab, tab["가담당"], {IR: (
+        "10/8 샘플가 전달, 샘플나 요청\n"
+        "10/14 [요청] 샘플다, 샘플라 → [전달]")})
+
+    p = _run(db)
+    assert [(i["kind"], i["day"], i["companies"], i["count"]) for i in p["add"]] == [
+        ("ir_request", "2026-10-08", ["샘플가"], 1),
+        ("ir_request", "2026-10-14", ["샘플다", "샘플라"], 2)]
+
+    rows = _acts(db)
+    assert [(a.kind, a.source, a.happened_at, a.companies) for a in rows] == [
+        ("ir_request", "manual", "2026-10-08", ["샘플가"]),
+        ("ir_request", "manual", "2026-10-14", ["샘플다", "샘플라"])]
+    first = rows[0]
+    assert first.batch_key == memo_intro.batch_key(tab["cols"][IR].id, "2026-10-08")
+    assert first.content == f"IR 요청 — {memo_intro.BY_MEMO} · 1개사"
+    assert first.month == "2026-10" and first.company_count == 1
+    assert first.raw_text == "10/8 샘플가 전달, 샘플나 요청"
+    # 리마인드는 안 세운다 · IR 자료 전달 줄은 만들지 않는다.
+    assert first.sequence_trace is None
+    assert {a.kind for a in rows} == {"ir_request"}
+
+    # 몇 번 돌려도 같다.
+    again = _run(db)
+    assert again["add"] == [] and again["retract"] == []
+    assert len(_acts(db)) == 2
+
+
+def test_rounds_without_delivery_are_not_written(db, tab):
+    _memo(db, tab, tab["가담당"], {
+        # 딜소개 목록을 IR 칸에 붙여 넣은 것 · 요청만 · 안 보냈다는 말 · 보낼 예정.
+        IR: ("10/7 샘플가, 샘플나, 샘플다\n10/8 샘플라 요청\n"
+             "10/9 샘플마 미전달\n10/10 샘플바 전달 예정"),
+        INTRO: "10/7 샘플가, 샘플나, 샘플다",
+    })
+
+    p = _run(db)
+    assert [(i["kind"], i["day"]) for i in p["add"]] == [("deal_intro", "2026-10-07")]
+    assert _acts(db, "ir_request") == []
+
+
+def test_dates_and_start_apply_to_ir_rounds_too(db, tab):
+    _memo(db, tab, tab["가담당"], {IR: (
+        "샘플가 전달\n9/30 샘플나 전달\n10/25 샘플다 전달\n10/11 전달")})
+
+    p = _plan(db)
+    assert [i["raw"] for i in p["no_date"]] == ["샘플가 전달"]
+    assert [i["day"] for i in p["before_start"]] == ["2026-09-30"]
+    assert [i["day"] for i in p["future"]] == ["2026-10-25"]
+    assert [i["day"] for i in p["no_company"]] == ["2026-10-11"]
+    assert p["add"] == []
+
+
+def test_monthly_startup_report_counts_the_memo_ir_request(db, tab):
+    from app.models import IrCompany
+    from app.services import ir_monthly
+
+    db.add_all([IrCompany(name="샘플가"), IrCompany(name="샘플다")])
+    db.commit()
+    _memo(db, tab, tab["가담당"], {IR: "10/7 샘플가 전달"})
+    _memo(db, tab, tab["나담당"], {IR: "10/14 샘플가 전달, 샘플다 전달"})
+
+    assert ir_monthly.monthly_requests(db, "2026-10").by_company == {}
+    _run(db)
+
+    got = ir_monthly.monthly_requests(db, "2026-10").by_company
+    ids = {c.name: c.id for c in db.query(IrCompany).all()}
+    assert sorted(r.date for r in got[ids["샘플가"]]) == ["2026-10-07", "2026-10-14"]
+    assert [r.date for r in got[ids["샘플다"]]] == ["2026-10-14"]
+
+
+# ── 3. 시트 줄과 같은 회차 ─────────────────────────────────────────────────
+
+def test_same_round_imported_from_the_sheet_is_already_there(db, tab):
+    from app.models import ContactActivity
+
+    person = tab["가담당"]
+    db.add(ContactActivity(contact_id=person.id, kind="ir_request", source="import",
+                           content="샘플가", happened_at="2026-10-07",
+                           month="2026-10", company_count=1,
+                           company_names=json.dumps(["샘플가"], ensure_ascii=False)))
+    db.commit()
+    _memo(db, tab, person, {IR: "10/7 샘플가 전달\n10/14 샘플나 전달"})
+
+    p = _run(db)
+    assert [i["day"] for i in p["already"]] == ["2026-10-07"]
+    assert [i["day"] for i in p["add"]] == ["2026-10-14"]
+    assert sorted((a.happened_at, a.source) for a in _acts(db)) == [
+        ("2026-10-07", "import"), ("2026-10-14", "manual")]
+
+
+def test_a_deal_intro_row_does_not_count_as_the_ir_request(db, tab):
+    """같은 날 같은 기업이라도 갈래가 다르면 다른 줄이다 — 딜소개가 있다고 IR 요청이
+    `이미 있음` 이 되면 안 된다."""
+    from app.models import ContactActivity
+
+    person = tab["가담당"]
+    db.add(ContactActivity(contact_id=person.id, kind="deal_intro", source="import",
+                           content="샘플가", happened_at="2026-10-07",
+                           month="2026-10", company_count=1,
+                           company_names=json.dumps(["샘플가"], ensure_ascii=False)))
+    db.commit()
+    _memo(db, tab, person, {IR: "10/7 샘플가 전달"})
+
+    p = _run(db)
+    assert [(i["kind"], i["day"]) for i in p["add"]] == [("ir_request", "2026-10-07")]
+    assert len(_acts(db, "ir_request")) == 1
+
+
+# ── 4. 메모를 고치면 ───────────────────────────────────────────────────────
+
+def test_removing_an_ir_round_retracts_only_that_ir_row(db, tab):
+    from app.models import including_undone
+
+    person = tab["가담당"]
+    _memo(db, tab, person, {INTRO: "10/7 샘플가",
+                            IR: "10/7 샘플나 전달\n10/14 샘플다 전달"})
+    _run(db)
+    assert len(_acts(db)) == 3
+
+    # `전달` 을 지워도(아직 안 보냄으로 고침) 그 줄을 거둔다.
+    _memo(db, tab, person, {INTRO: "10/7 샘플가",
+                            IR: "10/7 샘플나 전달\n10/14 샘플다 요청"})
+    p = _run(db)
+    assert [(r["kind"], r["day"]) for r in memo_intro.view(p)["retract"]] == [
+        ("ir_request", "2026-10-14")]
+    assert p["add"] == []
+    assert sorted((a.kind, a.happened_at) for a in _acts(db)) == [
+        ("deal_intro", "2026-10-07"), ("ir_request", "2026-10-07")]
+    with including_undone(db):
+        gone = [a for a in _acts(db) if a.happened_at == "2026-10-14"]
+    assert len(gone) == 1 and gone[0].undone_at
+
+
+def test_an_undone_ir_row_is_not_revived(db, tab):
+    person = tab["가담당"]
+    _memo(db, tab, person, {IR: "10/7 샘플가 전달"})
+    _run(db)
+    key = memo_intro.batch_key(tab["cols"][IR].id, "2026-10-07")
+    rows = manual_send.rows_of(db, key, contact_id=person.id)
+    # 목록 · 되돌리기 화면은 `IR 요청` 으로 부른다.
+    assert manual_send.undo_plan(db, rows)["kind_label"] == "IR 요청"
+    assert [b["kind_label"] for b in manual_send.batches(db, [person.id])] == ["IR 요청"]
+    manual_send.undo(db, rows)
+    db.commit()
+
+    p = _run(db)
+    assert [i["day"] for i in p["undone"]] == ["2026-10-07"]
+    assert p["add"] == [] and _acts(db) == []
+
+
+# ── 5. 칸 고르기 · 단추 ────────────────────────────────────────────────────
+
+def test_column_picking(db, tab):
+    cols = list(tab["cols"].values())
+    # 딜소개 칸 판정은 그대로다.
+    assert [c.label for c in memo_intro.target_columns(cols)] == [INTRO]
+    # IR 요청 칸은 업무 보고 `IR 자료 전달함` 과 같은 판정 — 안내전화 · 미팅 칸은 아니다.
+    assert [(c.label, k) for c, k in memo_intro.memo_columns(cols)] == [
+        (INTRO, "deal_intro"), (IR, "ir_request")]
+
+
+def test_the_guide_call_column_is_not_read(db, tab):
+    _memo(db, tab, tab["가담당"], {"10월 IR 요청기업 미팅 안내전화": "10/7 샘플가 전달"})
+    assert _plan(db)["add"] == []
+
+
+def test_the_button_stands_on_a_tab_with_only_an_ir_request_column(client, db, users):
+    from app.models import ContactColumn, SheetOwner, VcContact
+
+    db.add(SheetOwner(label="IR 칸만 있는 탭", user_id=users["u1"].id))
+    db.add(ContactColumn(sheet="IR 칸만 있는 탭", label="11월 IR 요청", position=0,
+                         is_hidden=0))
+    db.add(VcContact(user_id=users["u1"].id, source_sheet="IR 칸만 있는 탭",
+                     name="마담당", firm="가나벤처스"))
+    db.commit()
+    client.post("/login", data={"phone": "01000000001", "password": DEMO_PASSWORD})
+
+    got = client.get("/contacts?sheet=IR 칸만 있는 탭")
+    assert got.status_code == 200
+    assert 'id="memo-intro-btn"' in got.text
+    assert "딜소개·IR 메모 → 활동 이력" in got.text
+
+
+def test_api_preview_then_confirm(client, db, tab, monkeypatch):
+    monkeypatch.setattr("app.clock.today", lambda: TODAY)
+    _memo(db, tab, tab["가담당"], {INTRO: "10/7 샘플가",
+                                   IR: "10/7 샘플가\n10/9 샘플나 전달"})
+    client.post("/login", data={"phone": "01000000001", "password": DEMO_PASSWORD})
+
+    got = client.post("/api/contacts/memo-intro", json={"sheet": SHEET, "confirm": False})
+    assert got.status_code == 200, got.text
+    plan = got.json()["plan"]
+    assert plan["rounds"] == [{"column": INTRO, "day": "2026-10-07", "people": 1},
+                              {"column": IR, "day": "2026-10-09", "people": 1}]
+    assert _acts(db) == []
+
+    got = client.post("/api/contacts/memo-intro", json={"sheet": SHEET, "confirm": True})
+    assert got.status_code == 200 and got.json()["added"] == 2
+    db.expire_all()
+    assert sorted(a.kind for a in _acts(db)) == ["deal_intro", "ir_request"]
+
+
+# ── 6. 다른 화면 ───────────────────────────────────────────────────────────
+
+def test_other_screens_do_not_count_the_memo_twice(db, tab, users):
+    """같은 칸을 이미 읽는 화면 — 미팅 없음 목록 · 업무 보고 `IR 자료 전달함` · 진행 단계."""
+    from app.models import IrCompany
+    from app.services import deal_stage, ir_no_meeting, memo_delivered
+
+    db.add(IrCompany(name="샘플가"))
+    db.commit()
+    person = tab["가담당"]
+    _memo(db, tab, person, {IR: "10/7 샘플가 전달"})
+
+    before_rows, _ = ir_no_meeting.rows(db, None, TODAY)
+    before_sent = memo_delivered.month_count(db, 2026, 10, None, TODAY)
+    before_stage = deal_stage.of_many(db, [person.id], today=TODAY)
+    _run(db)
+    after_rows, _ = ir_no_meeting.rows(db, None, TODAY)
+
+    strip = lambda rs: [(r["company"], r["count"], r["src_label"]) for r in rs]
+    assert strip(after_rows) == strip(before_rows) == [("샘플가", 1, "명단 기록")]
+    assert memo_delivered.month_count(db, 2026, 10, None, TODAY) == before_sent
+    assert deal_stage.of_many(db, [person.id], today=TODAY) == before_stage

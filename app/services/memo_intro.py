@@ -22,6 +22,24 @@
 나중에 밤 배치가 이 `plan` · `apply` 를 그대로 부른다. 그래서 한 번 적은 줄은
 "이미 있음" 으로, 사람이 되돌린 줄은 "되돌림" 으로 빠지고, 메모에서 지워진
 회차의 줄만 거둔다.
+
+## `N월 IR 요청` 칸도 같이 옮긴다
+
+같은 탭에 IR 요청도 메모로만 적는다. 그 칸은 앱 어디에도 안 잡혀서 **월간
+스타트업 발송**(`ir_monthly.monthly_requests` — `kind="ir_request"` 를 출처
+상관없이 센다)에 그 달 요청이 통째로 빠졌다. 그래서 IR 요청 칸의 회차를
+`kind="ir_request"` 의 손으로 적은 줄로 옮긴다. 날짜 규칙 · 이미 있나 · 거두기는
+딜소개 칸과 같다.
+
+★ **`전달` 이 붙은 기업만** 옮긴다(사용자 결정 2026-11-30 — "마지막에 '전달'이라고
+쓰여진 부분이 실제로 전달을 했다는 의미"). 칸 글은 업무 보고의 `IR 자료 전달함` 이
+같은 칸을 읽는 판정(`memo_delivered.parse` — `[전달]` 태그 · `미전달`/`전달 예정`
+제외)으로 읽는다. `전달` 이 없는 회차는 적지 않는다 — 그 칸에 딜소개 목록을 그대로
+붙여 넣은 줄도 실제로 있었고, 그것을 IR 요청으로 세면 기업 대표에게 "이 투자사가
+IR 을 요청했다" 는 거짓 글이 나간다.
+
+IR 자료 전달(`ir_delivery`) 줄은 만들지 않는다 — 업무 보고는 보고를 열 때 같은
+칸을 읽어 이미 센다(`memo_delivered.month_count`).
 """
 from __future__ import annotations
 
@@ -34,7 +52,8 @@ from sqlalchemy.orm import Session
 
 from .. import clock
 from ..models import SOURCE_MANUAL, ContactActivity, VcContact, including_undone
-from . import contact_columns, manual_send, monthly_columns, sheet_import, sheet_owner
+from . import (company_names, contact_columns, manual_send, memo_delivered,
+               monthly_columns, sheet_import, sheet_owner)
 
 #: 이 날 이전 회차는 건너뛴다 — 3~9월 소급은 하지 않기로 했다(#52).
 START = "2026-10-01"
@@ -51,18 +70,55 @@ BY_MEMO = f"{manual_send.BY_HAND}(메모)"
 FUTURE_DAYS = 31
 
 DEAL_INTRO = manual_send.DEAL_INTRO
+IR_REQUEST = sheet_import.KIND_IR_REQUEST
+
+#: 갈래마다 활동 이력에 서는 이름.
+LABELS = {DEAL_INTRO: manual_send.KIND_LABELS[DEAL_INTRO], IR_REQUEST: "IR 요청"}
 
 
 def target_columns(columns) -> list:
-    """메모를 읽을 칸 — 이름 앞에 `N월` 이 있고 `딜소개` 가 든 칸(숨긴 칸 제외).
+    """**딜소개** 메모를 읽을 칸 — 이름 앞에 `N월` 이 있고 `딜소개` 가 든 칸(숨긴 칸 제외).
 
     달은 **이름으로만** 본다. `ContactColumn.month`·`kind` 는 비었거나 틀린 칸이
-    있다. IR 요청 · 미팅 칸은 대상이 아니다.
+    있다. IR 요청 칸은 `memo_delivered.target_columns` 가 고른다(`memo_columns`).
     """
     return [c for c in columns
             if not c.is_hidden
             and monthly_columns.month_of(c.label) is not None
             and "딜소개" in (c.label or "").replace(" ", "")]
+
+
+def memo_columns(columns) -> list:
+    """이 단추가 읽는 칸 전부 — `[(칸, 갈래)]`, 탭의 칸 차례 그대로.
+
+    딜소개 칸은 `target_columns`, IR 요청 칸은 업무 보고의 `IR 자료 전달함` 이 같은
+    칸을 읽는 판정(`memo_delivered.target_columns`)을 그대로 쓴다 — 두 곳이 IR 요청
+    칸을 다르게 고르면 한쪽에만 잡히는 칸이 생긴다. 두 쪽에 다 걸리는 칸은 딜소개로 읽는다.
+    """
+    intro = {c.id for c in target_columns(columns)}
+    ir = {c.id for c in memo_delivered.target_columns(columns)}
+    return [(c, DEAL_INTRO if c.id in intro else IR_REQUEST)
+            for c in columns if c.id in intro or c.id in ir]
+
+
+def _rounds(text: str, kind: str, year: int) -> list:
+    """칸 글 → 회차 `[(월, 일) 또는 None, 기업들, 개수, 원문]`.
+
+    딜소개 칸은 시트 가져오기와 같은 `sheet_import.parse_activity_cell`, IR 요청 칸은
+    **`전달` 이 붙은 회차 · 기업만**(`memo_delivered.parse`) — `전달` 없는 회차는 안 싣는다.
+    """
+    out = []
+    if kind == DEAL_INTRO:
+        for entry in sheet_import.parse_activity_cell(text, None, kind, year):
+            md = ((int(entry.happened_at[5:7]), int(entry.happened_at[8:10]))
+                  if entry.happened_at else None)
+            out.append((md, entry.companies, entry.company_count, entry.raw_text or ""))
+        return out
+    for chunk in company_names.rounds(text):
+        # 회차마다 원문을 남기려고 한 회차씩 읽는다(판정은 `memo_delivered.parse` 그대로).
+        for md, names in memo_delivered.parse(chunk.raw):
+            out.append((md, names, len(names), chunk.raw))
+    return out
 
 
 def batch_key(column_id: int, day: str) -> str:
@@ -95,8 +151,8 @@ def resolve_day(month: int, day: int, today: date) -> Optional[date]:
     return None
 
 
-def _key(contact_id: int, day: str, names, count) -> tuple:
-    return (contact_id, day, tuple(names or ()), count)
+def _key(contact_id: int, kind: str, day: str, names, count) -> tuple:
+    return (contact_id, kind, day, tuple(names or ()), count)
 
 
 def plan(db: Session, sheet: str, today: Optional[date] = None) -> dict:
@@ -105,35 +161,30 @@ def plan(db: Session, sheet: str, today: Optional[date] = None) -> dict:
     돌려주는 것: 회차 목록 `add`(새로 적음) · `already`(이미 있음) ·
     `undone`(사람이 되돌림 — 다시 안 살린다) · `no_date` · `no_company` ·
     `before_start` · `future`(건너뜀), 거둘 줄 `retract`(ORM 줄), 그리고 권한을
-    봐야 할 담당자 번호 `contact_ids`.
+    봐야 할 담당자 번호 `contact_ids`. 회차마다 `kind`(`deal_intro` | `ir_request`)가
+    붙는다. IR 요청 칸은 `전달` 이 붙은 회차만 회차로 센다(`_rounds`).
     """
     today = today or clock.today()
-    cols = target_columns(contact_columns.month_columns(db, sheet, create=False))
+    cols = memo_columns(contact_columns.month_columns(db, sheet, create=False))
     people = [c for c in db.execute(select(VcContact)).scalars()
               if sheet in sheet_owner.labels_of(c.source_sheet)]
     out = {k: [] for k in ("add", "already", "undone", "no_date", "no_company",
                            "before_start", "future", "retract")}
-    out.update(sheet=sheet, columns=[c.label for c in cols], start=START)
-
+    out.update(sheet=sheet, columns=[c.label for c, _kind in cols], start=START)
     touched = set()
     wanted = set()
     pending: List[dict] = []
     for person in people:
         notes = contact_columns.load_notes(person.notes)
-        for col in cols:
+        for col, kind in cols:
             text = notes.get(contact_columns.note_key(col.id), "")
-            for entry in sheet_import.parse_activity_cell(
-                    text, None, DEAL_INTRO, today.year):
+            for md, names, count, raw in _rounds(text, kind, today.year):
                 touched.add(person.id)
                 item = {"contact_id": person.id, "name": person.name or "",
                         "firm": person.firm or "", "column_id": col.id,
-                        "column": col.label, "raw": entry.raw_text or "",
-                        "day": "", "companies": entry.companies,
-                        "count": entry.company_count}
-                # `parse_activity_cell` 은 해를 `today.year` 로 붙인다 — 달·일만 읽는다.
-                got = (resolve_day(int(entry.happened_at[5:7]),
-                                   int(entry.happened_at[8:10]), today)
-                       if entry.happened_at else None)
+                        "column": col.label, "kind": kind, "raw": raw,
+                        "day": "", "companies": names, "count": count}
+                got = resolve_day(md[0], md[1], today) if md else None
                 if got is None:
                     out["no_date"].append(item)
                     continue
@@ -142,17 +193,16 @@ def plan(db: Session, sheet: str, today: Optional[date] = None) -> dict:
                     out["future"].append(item)
                 elif item["day"] < START:
                     out["before_start"].append(item)
-                elif not entry.company_count:
+                elif not count:
                     out["no_company"].append(item)
                 else:
-                    key = _key(person.id, item["day"], entry.companies,
-                               entry.company_count)
+                    key = _key(person.id, kind, item["day"], names, count)
                     if key not in wanted:      # 같은 회차를 두 칸에 적었다
                         wanted.add(key)
                         pending.append(item)
 
     # 그 칸에서 온 줄 중 **지금 메모에 없는** 것만 거둔다. 시트 · 앱 줄은 안 본다.
-    col_ids = {c.id for c in cols}
+    col_ids = {c.id for c, _kind in cols}
     retract = [
         row for row in db.execute(
             select(ContactActivity).where(
@@ -161,12 +211,12 @@ def plan(db: Session, sheet: str, today: Optional[date] = None) -> dict:
                 ContactActivity.batch_key.like(f"{PREFIX}%"))
             .order_by(ContactActivity.id)).scalars()
         if _column_of(row.batch_key) in col_ids
-        and _key(row.contact_id, row.happened_at, row.companies,
+        and _key(row.contact_id, row.kind, row.happened_at, row.companies,
                  row.company_count) not in wanted]
 
     for item in pending:
         names = item["companies"]
-        args = (db, item["contact_id"], DEAL_INTRO, item["day"])
+        args = (db, item["contact_id"], item["kind"], item["day"])
         kw = {"company_names": names or None,
               "company_count": None if names else item["count"]}
         found = manual_send.existing(*args, **kw)
@@ -188,17 +238,18 @@ def plan(db: Session, sheet: str, today: Optional[date] = None) -> dict:
     return out
 
 
-def _content(count: int) -> str:
-    return f"{manual_send.KIND_LABELS[DEAL_INTRO]} — {BY_MEMO} · {count}개사"
+def _content(kind: str, count: int) -> str:
+    return f"{LABELS.get(kind, kind)} — {BY_MEMO} · {count}개사"
 
 
 def apply(db: Session, p: dict) -> dict:
     """`plan` 대로 적고 거둔다. 리마인드는 세우지 않는다. 커밋은 부르는 쪽이 한다."""
     for item in p["add"]:
         day, names = item["day"], item["companies"]
+        kind = item.get("kind", DEAL_INTRO)
         db.add(ContactActivity(
-            contact_id=item["contact_id"], kind=DEAL_INTRO, source=SOURCE_MANUAL,
-            content=_content(item["count"]), happened_at=day, month=day[:7],
+            contact_id=item["contact_id"], kind=kind, source=SOURCE_MANUAL,
+            content=_content(kind, item["count"]), happened_at=day, month=day[:7],
             weekday=sheet_import.weekday_of(day),
             company_names=manual_send._payload(names) if names else None,
             company_count=item["count"], raw_text=item["raw"],
@@ -218,6 +269,7 @@ def view(p: dict) -> dict:
                    for (c, d), n in sorted(rounds.items(), key=lambda t: t[0][1])],
         "retract": [{"contact_id": r.contact_id,
                      "name": r.contact.name if r.contact else "",
+                     "kind": r.kind,
                      "day": r.happened_at, "companies": r.companies,
                      "count": r.company_count} for r in p["retract"]],
     }
