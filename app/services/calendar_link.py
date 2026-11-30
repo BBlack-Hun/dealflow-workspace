@@ -260,9 +260,15 @@ def details_for(*, contact_name: str = "", contact_title: str = "", firm: str = 
 
         - 업체1 : 가나컴퍼니
         - 미팅 일정 : 2026-08-24(월) 13:20
+        - 미팅 장소 : 서울특별시 마포구 가나로 100
 
         - 업체2 : 다라컴퍼니
         - 미팅 일정 : 2026-08-24(월) 14:30
+        - 미팅 장소 : 서울특별시 마포구 가나로 100
+
+    ``미팅 장소`` 는 건마다 적는다(`_place_label`) — 투자사에서 만나면 투자사
+    주소, 스타트업에서 만나면 적어 둔 그 주소(안 적었으면 ``스타트업 (주소
+    미입력)``), 화상이면 ``화상``. 투자사 주소를 모르면 그 줄이 빠진다.
 
     **적혀 있는 것만 적는다.** 번호도 주소도 없는 담당자가 실제로 있다. 그
     줄을 빈 채로 남기면 이름 아래에 빈 줄이 둘 생겨 무엇이 빠진 자리인지
@@ -289,9 +295,9 @@ def details_for(*, contact_name: str = "", contact_title: str = "", firm: str = 
         when = _when_label(item.get("date"), item.get("time"))
         if when:
             lines.append(f"- 미팅 일정 : {when}")
-        # 투자사 쪽이 기본이라 그때는 줄을 안 단다 — 위 사람 정보의 주소가 그 자리다.
-        if item.get("at_startup"):
-            lines.append(f"- 장소 : 스타트업 {_text(item.get('place')) or '(주소 미입력)'}")
+        place = _place_label(item, address)
+        if lines and place:
+            lines.append(f"- 미팅 장소 : {place}")
         if lines:
             blocks.append("\n".join(lines))
 
@@ -299,6 +305,19 @@ def details_for(*, contact_name: str = "", contact_title: str = "", firm: str = 
     # 사람 정보와 미팅 목록 사이는 **빈 줄 둘**이다. 붙여 놓으면 주소 다음
     # 줄에 `- 업체1` 이 와서 주소의 일부처럼 읽힌다.
     return "\n\n\n".join(parts)
+
+
+def _place_label(item: Mapping, address: Optional[str]) -> str:
+    """설명의 ``- 미팅 장소 :`` 에 적을 말. 모르면 빈 문자열 — 그 줄이 빠진다.
+
+    스타트업 체크가 화상보다 먼저다(체크는 찾아갈 자리가 있다는 뜻 — `_location`
+    과 같은 순서). 투자사에서 만나면 위 사람 정보의 주소와 같은 값이다.
+    """
+    if item.get("at_startup"):
+        return _text(item.get("place")) or "스타트업 (주소 미입력)"
+    if item.get("remote"):
+        return "화상"
+    return _text(address)
 
 
 def _at_startup(meetings: Sequence[Mapping]) -> bool:

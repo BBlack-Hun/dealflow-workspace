@@ -83,9 +83,11 @@ def test_같은_날_같은_담당자의_미팅_둘이_한_일정에_담긴다():
         "",
         "- 업체1 : 가나컴퍼니",
         f"- 미팅 일정 : {_label(when)} 13:20",
+        "- 미팅 장소 : 서울특별시 마포구 가나로 100",
         "",
         "- 업체2 : 다라컴퍼니",
         f"- 미팅 일정 : {_label(when)} 14:30",
+        "- 미팅 장소 : 서울특별시 마포구 가나로 100",
     ]
 
 
@@ -151,7 +153,8 @@ def test_기업이_하나여도_업체1_로_적는다():
     assert q["text"] == ("[강민준/관리1팀] 가나컴퍼니 IR 미팅"
                         " / 투자사 마바벤처스 홍길동 상무")
     assert q["details"].endswith(
-        f"- 업체1 : 가나컴퍼니\n- 미팅 일정 : {_label(when)} 10:00")
+        f"- 업체1 : 가나컴퍼니\n- 미팅 일정 : {_label(when)} 10:00"
+        "\n- 미팅 장소 : 서울특별시 마포구 가나로 100")
     assert q["dates"] == f"{when:%Y%m%d}T100000/{when:%Y%m%d}T110000"
 
 
@@ -270,7 +273,8 @@ def test_시각을_모르는_건은_일정의_폭을_정하지_않는다():
 
     assert q["dates"] == f"{when:%Y%m%d}T130000/{when:%Y%m%d}T140000"
     # 시각 없는 건이 사라지지 않는다 — 다만 맨 뒤로 간다.
-    assert q["details"].endswith(f"- 업체2 : 가나컴퍼니\n- 미팅 일정 : {_label(when)}")
+    assert q["details"].endswith(f"- 업체2 : 가나컴퍼니\n- 미팅 일정 : {_label(when)}"
+                                 "\n- 미팅 장소 : 서울특별시 마포구 가나로 100")
     assert q["details"].count("업체") == 2
 
 
@@ -865,7 +869,8 @@ def test_스타트업에서_만나면_적은_주소가_장소다():
         **WHO, meetings=[_startup(when, "10:00", "가나컴퍼니", place="경기도 가상시 나다로 7")]))
 
     assert q["location"] == "경기도 가상시 나다로 7"
-    assert "- 장소 : 스타트업 경기도 가상시 나다로 7" in q["details"]
+    assert q["details"].endswith(
+        f"- 미팅 일정 : {_label(when)} 10:00\n- 미팅 장소 : 경기도 가상시 나다로 7")
     # 투자사 쪽 사람 정보는 그대로 남는다 — 누구를 만나는지는 같다.
     assert "가나로 100" in q["details"]
 
@@ -878,7 +883,7 @@ def test_스타트업에서_만나는데_주소를_안_적었으면_장소를_�
         **WHO, meetings=[_startup(when, "10:00", "가나컴퍼니")]))
 
     assert "location" not in q
-    assert "- 장소 : 스타트업 (주소 미입력)" in q["details"]
+    assert q["details"].endswith("- 미팅 장소 : 스타트업 (주소 미입력)")
 
 
 def test_스타트업에서_만나면_화상으로_적혀_있어도_장소가_선다():
@@ -890,11 +895,31 @@ def test_스타트업에서_만나면_화상으로_적혀_있어도_장소가_�
     assert q["location"] == "경기도 가상시 나다로 7"
 
 
-def test_투자사에서_만나면_장소_줄을_달지_않는다():
+def test_투자사에서_만나면_미팅_장소가_투자사_주소다():
     when = date.today() + timedelta(days=3)
     q = _query(calendar_link.group_url(**WHO, meetings=[_meet(when, "10:00", "가나컴퍼니")]))
     assert q["location"] == WHO["address"]
-    assert "- 장소 :" not in q["details"]
+    assert q["details"].endswith(
+        f"- 미팅 일정 : {_label(when)} 10:00\n- 미팅 장소 : 서울특별시 마포구 가나로 100")
+
+
+def test_화상_미팅은_미팅_장소가_화상이다():
+    """갈 곳이 없으니 장소 칸은 비우고, 설명에는 화상이라고 적는다."""
+    when = date.today() + timedelta(days=3)
+    q = _query(calendar_link.group_url(
+        **WHO, meetings=[_meet(when, "10:00", "가나컴퍼니", mode="화상", remote=True)]))
+    assert "location" not in q
+    assert q["details"].endswith("- 미팅 장소 : 화상")
+
+
+def test_투자사_주소를_모르면_미팅_장소_줄이_빠진다():
+    """'적혀 있는 것만 적는다' — 빈 줄이나 `-` 로 채우지 않는다."""
+    when = date.today() + timedelta(days=3)
+    q = _query(calendar_link.group_url(
+        **{**WHO, "address": ""}, meetings=[_meet(when, "10:00", "가나컴퍼니")]))
+    assert "location" not in q
+    assert "미팅 장소" not in q["details"]
+    assert q["details"].endswith(f"- 미팅 일정 : {_label(when)} 10:00")
 
 
 def _contact(db, user, *, firm="마바벤처스", address=None, name="홍길동"):
