@@ -684,6 +684,36 @@ def _company_assignees(db: Session, ids: List[int]) -> Dict[int, str]:
     }
 
 
+def _firm_addresses(db: Session, contacts: Dict[int, VcContact]) -> Dict[str, str]:
+    """주소가 빈 담당자를 위한 **같은 투자사의 주소** — 투자사 이름(앞뒤 공백 뺌) → 주소.
+
+    미팅 장소의 기본은 투자사 주소다. 담당자 줄에 주소가 비어 있어도 같은 투자사의
+    다른 줄에는 적혀 있는 일이 많다(11/30 운영: 앞으로 있을 대면 미팅 한 건이 그랬다).
+    그 줄들에서 **가장 많이 적힌 주소**를 쓴다. 서로 다른 주소가 같은 수로 갈리면
+    (사무실이 둘인 투자사) **고르지 않는다** — 엉뚱한 사무실로 가느니 빈 장소가 낫다.
+    """
+    firms = {(c.firm or "").strip() for c in contacts.values()
+             if not (c.address or "").strip() and (c.firm or "").strip()}
+    if not firms:
+        return {}
+    counts: Dict[str, Dict[str, int]] = {}
+    for firm, address in db.execute(
+        select(VcContact.firm, VcContact.address)
+        .where(func.trim(VcContact.firm).in_(firms),
+               func.coalesce(func.trim(VcContact.address), "") != "")
+    ).all():
+        text = " ".join((address or "").split())
+        bucket = counts.setdefault((firm or "").strip(), {})
+        bucket[text] = bucket.get(text, 0) + 1
+    out: Dict[str, str] = {}
+    for firm, bucket in counts.items():
+        ranked = sorted(bucket.values(), reverse=True)
+        if len(ranked) > 1 and ranked[0] == ranked[1]:
+            continue
+        out[firm] = max(bucket, key=bucket.get)
+    return out
+
+
 def _calendar_groups(db: Session, rows: List[Meeting],
                      contacts: Dict[int, VcContact], user: User
                      ) -> Dict[int, Tuple[str, int]]:
@@ -695,18 +725,23 @@ def _calendar_groups(db: Session, rows: List[Meeting],
 
     **상태도 묶음 열쇠에 넣는다.** 안 넣으면 같은 날 취소된 건이 예정된 건과
     한 일정에 섞여, 사람이 저장하는 순간 안 가는 미팅이 캘린더에 적힌다.
+    **장소도 넣는다** — 투자사에서 한 건, 스타트업에서 한 건이면 갈 곳이 둘이다.
     """
     assignees = _company_assignees(db, [r.company_id for r in rows])
+    firm_address = _firm_addresses(db, contacts)
     groups: Dict[tuple, List[Meeting]] = {}
     for row in rows:
         if not row.scheduled_at:
             continue
-        groups.setdefault((row.contact_id, row.scheduled_at[:10], row.status),
+        where = (" ".join((row.place or "").split()) if row.at_startup else None)
+        groups.setdefault((row.contact_id, row.scheduled_at[:10], row.status, where),
                           []).append(row)
 
     out: Dict[int, Tuple[str, int]] = {}
-    for (contact_id, _when, _status), members in groups.items():
+    for (contact_id, _when, _status, _where), members in groups.items():
         contact = contacts.get(contact_id)
+        address = ((contact.address or "").strip()
+                   or firm_address.get((contact.firm or "").strip(), "")) if contact else ""
         url = calendar_link.group_url(
             user_name=user.name or "",
             contact_name=contact.name if contact else "",
@@ -714,7 +749,7 @@ def _calendar_groups(db: Session, rows: List[Meeting],
             firm=(contact.firm or "") if contact else "",
             phone=(contact.phone or "") if contact else "",
             office_phone=(contact.office_phone or "") if contact else "",
-            address=(contact.address or "") if contact else "",
+            address=address,
             meetings=[{
                 "date": m.scheduled_at,
                 "time": m.scheduled_time or "",
@@ -726,6 +761,9 @@ def _calendar_groups(db: Session, rows: List[Meeting],
                 # 찾아갈 자리가 있는가. **모르는 것은 화상이 아니다** —
                 # 안 고른 건까지 화상으로 치면 주소가 조용히 사라진다.
                 "remote": (m.meet_mode or "") in REMOTE_MODES,
+                # 스타트업에서 만나면 장소가 사람이 적은 그 주소다(`calendar_link._location`).
+                "at_startup": bool(m.at_startup),
+                "place": m.place or "",
             } for m in members],
         )
         for m in members:
@@ -796,6 +834,9 @@ def meeting_rows(db: Session, user: User) -> List[dict]:
             # `안 정함` 으로 그리고, 캘린더 제목에서는 그 자리가 빠진다.
             "meet_mode": row.meet_mode or "",
             "meet_mode_label": MEETING_MODES.get(row.meet_mode or "", ""),
+            # 어디서 만나나 — 기본은 투자사 쪽, 체크하면 스타트업 쪽(그 주소가 `place`).
+            "at_startup": bool(row.at_startup),
+            "place": row.place or "",
             "status": row.status,
             "status_label": MEETING_STATUS.get(row.status, row.status),
             "outcome": row.outcome or "",

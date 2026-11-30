@@ -2667,6 +2667,12 @@ class Meeting(TimestampMixin, Base):
     # `안 정함` 이고, 제목에서는 그 자리가 통째로 빠진다.
     # 같은 모양의 칸이 이미 있다 — `IrCompany.contract_received`.
     meet_mode: Mapped[Optional[str]] = mapped_column(String, nullable=True)  # in_person | video
+    # **어디서 만나나**(0140). 기본은 투자사 쪽이다 — 캘린더 장소가 담당자 주소
+    # (없으면 같은 투자사 다른 줄의 주소)가 된다. 가끔 스타트업 쪽에서 만나는
+    # 날이 있어 체크 하나로 고르고, 그 주소는 `place` 에 사람이 적는다 — IR 기업
+    # 현황에는 기업 주소 칸이 없다(`region` 은 시·군까지라 찾아갈 자리가 못 된다).
+    at_startup: Mapped[int] = mapped_column(Integer, default=0)
+    place: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     # scheduled(예정) | done(완료) | canceled(취소)
     status: Mapped[str] = mapped_column(String, default="scheduled")
     done_at: Mapped[Optional[str]] = mapped_column(String, nullable=True)

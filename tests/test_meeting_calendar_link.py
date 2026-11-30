@@ -849,3 +849,192 @@ def test_예정_표에_날짜_시간_변경_칸이_선다(logged_in, scheduled_m
     # 지금 값이 채워진 채로 열린다 — 시간만 바꿀 때 날짜를 다시 고르지 않게.
     assert f'value="{scheduled_meetings["when"].isoformat()}" required' in html
     assert 'name="scheduled_time" value="13:20"' in html
+
+
+# ── 미팅 장소: 투자사 주소가 기본 · 스타트업에서 만나면 체크(0140) ────────────────
+
+def _startup(when: date, at: str = "", company: str = "", place: str = "",
+             mode: str = "", remote: bool = False) -> dict:
+    return {**_meet(when, at, company=company, mode=mode, remote=remote),
+            "at_startup": True, "place": place}
+
+
+def test_스타트업에서_만나면_적은_주소가_장소다():
+    when = date.today() + timedelta(days=3)
+    q = _query(calendar_link.group_url(
+        **WHO, meetings=[_startup(when, "10:00", "가나컴퍼니", place="경기도 가상시 나다로 7")]))
+
+    assert q["location"] == "경기도 가상시 나다로 7"
+    assert "- 장소 : 스타트업 경기도 가상시 나다로 7" in q["details"]
+    # 투자사 쪽 사람 정보는 그대로 남는다 — 누구를 만나는지는 같다.
+    assert "가나로 100" in q["details"]
+
+
+def test_스타트업에서_만나는데_주소를_안_적었으면_장소를_비운다():
+    """기업 이름을 장소로 넣으면 지도가 엉뚱한 곳을 찍는다. 투자사 주소로
+    돌아가지도 않는다 — 그쪽은 가는 자리가 아니다."""
+    when = date.today() + timedelta(days=3)
+    q = _query(calendar_link.group_url(
+        **WHO, meetings=[_startup(when, "10:00", "가나컴퍼니")]))
+
+    assert "location" not in q
+    assert "- 장소 : 스타트업 (주소 미입력)" in q["details"]
+
+
+def test_스타트업에서_만나면_화상으로_적혀_있어도_장소가_선다():
+    """체크는 사람이 일부러 고른 것이다 — 찾아갈 자리가 있다는 뜻이다."""
+    when = date.today() + timedelta(days=3)
+    q = _query(calendar_link.group_url(
+        **WHO, meetings=[_startup(when, "10:00", place="경기도 가상시 나다로 7",
+                                  mode="화상", remote=True)]))
+    assert q["location"] == "경기도 가상시 나다로 7"
+
+
+def test_투자사에서_만나면_장소_줄을_달지_않는다():
+    when = date.today() + timedelta(days=3)
+    q = _query(calendar_link.group_url(**WHO, meetings=[_meet(when, "10:00", "가나컴퍼니")]))
+    assert q["location"] == WHO["address"]
+    assert "- 장소 :" not in q["details"]
+
+
+def _contact(db, user, *, firm="마바벤처스", address=None, name="홍길동"):
+    from app.models import VcContact
+
+    row = VcContact(user_id=user.id, name=name, title="상무", firm=firm,
+                    address=address, connect_stage="connected")
+    db.add(row)
+    db.flush()
+    return row
+
+
+def _scheduled(db, user, contact, *, at="13:00", days=3, **extra):
+    from app.models import Meeting
+
+    row = Meeting(user_id=user.id, contact_id=contact.id, company_name="가나컴퍼니",
+                  scheduled_at=(date.today() + timedelta(days=days)).isoformat(),
+                  scheduled_time=at, **extra)
+    db.add(row)
+    db.flush()
+    return row
+
+
+def _location_of(db, meeting):
+    from app.models import User
+    from app.services import pipeline
+
+    rows = {r["id"]: r for r in pipeline.meeting_rows(db, db.get(User, 1))}
+    return _query(rows[meeting.id]["gcal_url"]).get("location")
+
+
+def test_담당자_주소가_비면_같은_투자사_다른_줄의_주소를_쓴다(db, users):
+    """투자사 주소가 기본이다 — 담당자 줄에 주소가 비어도 같은 투자사의 다른
+    줄에는 적혀 있는 일이 많다. 투자사 이름의 앞뒤 공백은 같은 것으로 본다."""
+    me = _contact(db, users["u1"], firm="마바벤처스 ")
+    _contact(db, users["u2"], name="김가상", address="서울특별시 마포구 가나로 100")
+    _contact(db, users["u2"], name="이가상", address="서울특별시  마포구 가나로 100")
+    _contact(db, users["u2"], name="박가상", address="서울특별시 종로구 다라로 5")
+    _contact(db, users["u2"], name="최가상", firm="다른벤처스", address="부산광역시 가상구 1")
+    meeting = _scheduled(db, users["u1"], me)
+    db.commit()
+
+    assert _location_of(db, meeting) == "서울특별시 마포구 가나로 100"
+
+
+def test_같은_투자사_주소가_같은_수로_갈리면_고르지_않는다(db, users):
+    """사무실이 둘인 투자사 — 엉뚱한 사무실로 가느니 빈 장소가 낫다."""
+    me = _contact(db, users["u1"])
+    _contact(db, users["u2"], name="김가상", address="서울특별시 마포구 가나로 100")
+    _contact(db, users["u2"], name="박가상", address="경기도 가상시 판교로 9")
+    meeting = _scheduled(db, users["u1"], me)
+    db.commit()
+
+    assert _location_of(db, meeting) is None
+
+
+def test_같은_투자사에도_주소가_없으면_장소가_없다(db, users):
+    me = _contact(db, users["u1"])
+    _contact(db, users["u2"], name="김가상")
+    meeting = _scheduled(db, users["u1"], me)
+    db.commit()
+
+    assert _location_of(db, meeting) is None
+
+
+def test_담당자_주소가_있으면_그것이_먼저다(db, users):
+    me = _contact(db, users["u1"], address="서울특별시 종로구 다라로 5")
+    _contact(db, users["u2"], name="김가상", address="서울특별시 마포구 가나로 100")
+    _contact(db, users["u2"], name="이가상", address="서울특별시 마포구 가나로 100")
+    meeting = _scheduled(db, users["u1"], me)
+    db.commit()
+
+    assert _location_of(db, meeting) == "서울특별시 종로구 다라로 5"
+
+
+def test_장소가_다르면_같은_날_같은_담당자라도_따로_묶인다(db, users):
+    """투자사에서 한 건, 스타트업에서 한 건이면 갈 곳이 둘이다."""
+    from app.models import User
+    from app.services import pipeline
+
+    me = _contact(db, users["u1"], address="서울특별시 마포구 가나로 100")
+    at_firm = _scheduled(db, users["u1"], me, at="10:00")
+    at_startup = _scheduled(db, users["u1"], me, at="15:00", at_startup=1,
+                            place="경기도 가상시 나다로 7")
+    db.commit()
+
+    rows = {r["id"]: r for r in pipeline.meeting_rows(db, db.get(User, 1))}
+    assert rows[at_firm.id]["gcal_count"] == 1
+    assert rows[at_startup.id]["gcal_count"] == 1
+    assert _query(rows[at_firm.id]["gcal_url"])["location"] == "서울특별시 마포구 가나로 100"
+    assert _query(rows[at_startup.id]["gcal_url"])["location"] == "경기도 가상시 나다로 7"
+    assert rows[at_startup.id]["at_startup"] is True
+
+
+def test_미팅을_등록하며_스타트업에서_만난다고_고른다(logged_in, db, users):
+    from app.models import Meeting
+
+    me = _contact(db, users["u1"])
+    db.commit()
+    when = (date.today() + timedelta(days=3)).isoformat()
+    logged_in.post("/ir/meetings", data={
+        "contact_id": me.id, "scheduled_at": when, "scheduled_time": "14:00",
+        "company_name": "가나컴퍼니", "at_startup": "1", "place": "  경기도 가상시  나다로 7 "})
+    logged_in.post("/ir/meetings", data={
+        "contact_id": me.id, "scheduled_at": when,
+        "place": "체크 안 하면 버린다"})
+
+    first, second = db.query(Meeting).order_by(Meeting.id).all()
+    assert (first.at_startup, first.place) == (1, "경기도 가상시 나다로 7")
+    assert (second.at_startup, second.place) == (0, None)
+
+
+def test_잡아_둔_미팅의_장소를_표에서_고친다(logged_in, db, users):
+    """체크를 풀면 주소도 지운다 — 남겨 두면 다음에 체크할 때 옛 주소가 나간다."""
+    me = _contact(db, users["u1"])
+    row = _scheduled(db, users["u1"], me)
+    db.commit()
+
+    logged_in.post(f"/ir/meetings/{row.id}/place",
+                   data={"at_startup": "1", "place": "경기도 가상시 나다로 7"})
+    db.refresh(row)
+    assert (row.at_startup, row.place) == (1, "경기도 가상시 나다로 7")
+
+    logged_in.post(f"/ir/meetings/{row.id}/place", data={"place": "경기도 가상시 나다로 7"})
+    db.refresh(row)
+    assert (row.at_startup, row.place) == (0, None)
+
+
+def test_남의_미팅_장소는_못_고친다(logged_in, db, users):
+    other = _contact(db, users["u2"])
+    row = _scheduled(db, users["u2"], other)
+    db.commit()
+
+    logged_in.post(f"/ir/meetings/{row.id}/place", data={"at_startup": "1", "place": "x"})
+    db.refresh(row)
+    assert row.at_startup == 0
+
+
+def test_등록_폼과_예정_표에_스타트업_체크가_선다(logged_in, scheduled_meetings):
+    html = logged_in.get("/ir").text
+    assert html.count('name="at_startup"') >= 2      # 등록 폼 + 예정 줄
+    assert "스타트업에서 미팅" in html
+    assert "장소: 투자사" in html

@@ -35,10 +35,12 @@
 누르는 순간 구글이 그 주소로 **초대 메일을 실제로 보낸다.** 이쪽 화면에서
 미팅을 정리하려던 것이 투자사 담당자에게 나가는 메일이 된다. 되돌릴 수 없다.
 
-장소는 **찾아갈 자리가 있을 때만** 넣는다 — 투자사 담당자의 주소
-(`VcContact.address`)다. 주소가 없으면, 그리고 **묶인 미팅이 전부 화상이면**
-칸 자체를 안 만든다. 갈 곳이 없는데 사무실 주소를 장소로 넣으면 캘린더가 그
-자리를 지도로 찍고, 아침에 그것을 본 사람이 그리로 나선다. 주소 자체는 설명에
+장소는 **찾아갈 자리가 있을 때만** 넣는다 — 기본은 투자사 담당자의 주소
+(`VcContact.address`, 비었으면 같은 투자사 다른 줄의 주소 — `pipeline` 이 골라
+넘긴다)다. **스타트업에서 만나는 미팅**(`at_startup`)은 사람이 적은 그 주소
+(`place`)가 장소다 — 비어 있으면 기업 이름을 대신 넣지 않는다(지도가 엉뚱한 곳을
+찍는다). 주소가 없으면, 그리고 **묶인 미팅이 전부 화상이면** 칸 자체를 안
+만든다. 갈 곳이 없는데 사무실 주소를 장소로 넣으면 캘린더가 그 자리를 지도로 찍고, 아침에 그것을 본 사람이 그리로 나선다. 주소 자체는 설명에
 그대로 남는다 — 그 사람이 어디 있는지는 알아 둘 일이고, '거기로 가라' 와는
 다르다.
 
@@ -287,6 +289,9 @@ def details_for(*, contact_name: str = "", contact_title: str = "", firm: str = 
         when = _when_label(item.get("date"), item.get("time"))
         if when:
             lines.append(f"- 미팅 일정 : {when}")
+        # 투자사 쪽이 기본이라 그때는 줄을 안 단다 — 위 사람 정보의 주소가 그 자리다.
+        if item.get("at_startup"):
+            lines.append(f"- 장소 : 스타트업 {_text(item.get('place')) or '(주소 미입력)'}")
         if lines:
             blocks.append("\n".join(lines))
 
@@ -294,6 +299,26 @@ def details_for(*, contact_name: str = "", contact_title: str = "", firm: str = 
     # 사람 정보와 미팅 목록 사이는 **빈 줄 둘**이다. 붙여 놓으면 주소 다음
     # 줄에 `- 업체1` 이 와서 주소의 일부처럼 읽힌다.
     return "\n\n\n".join(parts)
+
+
+def _at_startup(meetings: Sequence[Mapping]) -> bool:
+    """스타트업에서 만나는 묶음인가. `pipeline` 이 장소가 같은 미팅끼리만 묶으므로
+    한 묶음은 전부 같은 쪽이다 — 하나라도 체크돼 있으면 스타트업 쪽으로 읽는다."""
+    return any(m.get("at_startup") for m in meetings)
+
+
+def _location(address: Optional[str], meetings: Sequence[Mapping]) -> str:
+    """캘린더 장소 칸에 넣을 주소. **기본은 투자사 주소**다.
+
+    스타트업에서 만나면 사람이 적은 주소(`place`)다. 적어 둔 주소가 여럿이면
+    (같은 묶음이라 실제로는 없다) 하나를 골라 넣지 않는다 — 엉뚱한 곳으로 간다.
+    체크만 하고 주소를 안 적었으면 비운다(투자사 주소로 되돌아가지 않는다 —
+    그쪽은 가는 자리가 아니다).
+    """
+    if _at_startup(meetings):
+        places = _uniq(m.get("place") for m in meetings if m.get("at_startup"))
+        return places[0] if len(places) == 1 else ""
+    return _text(address)
 
 
 def group_url(*, user_name: str = "", contact_name: str = "", contact_title: str = "",
@@ -304,7 +329,8 @@ def group_url(*, user_name: str = "", contact_name: str = "", contact_title: str
     ``meetings`` 는 **한 일정에 담을 미팅들**이다 — 같은 담당자·같은 날.
     각 항목은 ``{"date": "2026-08-24", "time": "13:20", "company": "가나컴퍼니",
     "assignee": "관리1팀", "mode": "대면", "remote": False}`` 꼴이고,
-    ``time`` · ``company`` · ``mode`` 는 비어 있을 수 있다.
+    ``time`` · ``company`` · ``mode`` 는 비어 있을 수 있다. 스타트업에서 만나면
+    ``"at_startup": True, "place": "<적은 주소>"`` 가 더 붙는다.
 
     ``remote`` 는 **화상이라 갈 곳이 없는가**다. 어느 말이 화상인지는 여기서
     정하지 않는다(`pipeline` 이 판단해 넘긴다) — 이 자리에 우리말 딱지를
@@ -324,14 +350,15 @@ def group_url(*, user_name: str = "", contact_name: str = "", contact_title: str
         ("dates", span),
         ("ctz", timezone_name()),
     ]
-    where = _text(address)
+    where = _location(address, meetings)
     # **다 화상이면 장소를 안 넣는다.** 갈 곳이 없는데 사무실 주소를 장소로
     # 넣으면 캘린더가 그 자리를 지도로 찍고, 아침에 그것을 본 사람이 그리로
     # 나선다 — 없는 시각을 지어내지 않는 것과 같은 이유다.
     #
     # **한 건이라도 대면이면 남긴다**(섞인 날은 실제로 찾아가는 자리가 있다).
     # 아직 안 고른 건도 남긴다 — 모르는 것은 화상이라는 뜻이 아니다.
-    if where and not (meetings and all(m.get("remote") for m in meetings)):
+    if where and (_at_startup(meetings)
+                  or not (meetings and all(m.get("remote") for m in meetings))):
         params.append(("location", where))
     details = details_for(contact_name=contact_name, contact_title=contact_title,
                           firm=firm, phone=phone, office_phone=office_phone,
