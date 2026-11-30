@@ -117,8 +117,7 @@ def test_future_before_start_and_no_company_are_skipped(db, tab):
         "10월 1차 딜소개": ("9/30 샘플라\n10/25 샘플마\n10/6 소개기업 없음\n"
                         "10/7 리마인드 카톡\n10/8 핵심 딜 8개사"),
         "9월 1차 딜소개": "9/15 샘플바",
-        # 대상 아닌 칸 — IR 요청 · 미팅 · 숨긴 딜소개 칸은 읽지도 않는다.
-        "10월 IR 요청": "10/9 샘플사",
+        # 대상 아닌 칸 — 미팅 · 숨긴 딜소개 칸은 읽지도 않는다.
         "10월 미팅": "10/9 샘플사",
         "10월 2차 딜소개": "10/10 샘플아",
     })
@@ -128,9 +127,10 @@ def test_future_before_start_and_no_company_are_skipped(db, tab):
     assert [i["day"] for i in p["future"]] == ["2026-10-25"]
     assert [i["day"] for i in p["no_company"]] == ["2026-10-06", "2026-10-07"]
     # 이름 없이 개수만 적은 회차는 그 수로 센다.
-    assert [(i["day"], i["companies"], i["count"]) for i in p["add"]] == [
-        ("2026-10-08", [], 8)]
-    assert p["columns"] == ["10월 1차 딜소개", "9월 1차 딜소개"]
+    assert [(i["day"], i["companies"], i["count"], i["kind"]) for i in p["add"]] == [
+        ("2026-10-08", [], 8, "deal_intro")]
+    # IR 요청 칸도 읽는 칸이다(`test_memo_ir_request.py`) — 미팅 칸은 아니다.
+    assert p["columns"] == ["10월 1차 딜소개", "10월 IR 요청", "9월 1차 딜소개"]
 
 
 # ── 3. 이미 있음 · 몇 번 돌려도 같다 ───────────────────────────────────────

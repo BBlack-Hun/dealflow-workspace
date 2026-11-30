@@ -67,6 +67,11 @@ KIND_LABELS = {
     MEETING_ASK: "미팅 요청",
 }
 
+#: 목록 · 되돌리기 화면에 서는 이름 — 위 `KIND_LABELS`(손으로 **적을 수 있는**
+#: 갈래, 입력 검사도 그것을 읽는다)에 더해, 탭 메모에서 옮긴 IR 요청 줄
+#: (`memo_intro`)도 판으로 서고 되돌릴 수 있어서 그 이름을 함께 둔다.
+SHOWN_LABELS = {**KIND_LABELS, "ir_request": "IR 요청"}
+
 #: 기업을 함께 적는 갈래. **미팅 요청은 기업을 안 적는다** — 나가는 카톡이
 #: 담당자당 한 통이고 딸 기업이 없다(`routers/deals.MODES_WITH_COMPANIES` 에
 #: 미팅이 없는 것과 같은 이유).
@@ -426,7 +431,7 @@ def undo_plan(db: Session, rows: Sequence[ContactActivity]) -> dict:
     return {
         "rows": len(rows),
         "kind": first.kind if first else "",
-        "kind_label": KIND_LABELS.get(first.kind, first.kind) if first else "",
+        "kind_label": SHOWN_LABELS.get(first.kind, first.kind) if first else "",
         "day": (first.happened_at or "") if first else "",
         "sequences": sum(1 for row in rows if _release(db, row, dry=True)),
     }
@@ -582,7 +587,7 @@ def batches(db: Session, contact_ids: Sequence[int],
             got = out[row.batch_key] = {
                 "batch_key": row.batch_key,
                 "kind": row.kind,
-                "kind_label": KIND_LABELS.get(row.kind, row.kind),
+                "kind_label": SHOWN_LABELS.get(row.kind, row.kind),
                 "day": row.happened_at or "",
                 "at": row.created_at or "",
                 "companies": row.companies,

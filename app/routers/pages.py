@@ -724,9 +724,10 @@ def list_page(
         # 감춰 놓고 켜는 단추까지 감추면 DB 를 직접 고쳐야 한다(명단 숨김과
         # 같은 말 — `routers/contacts.py` 의 `toggle_sheet_hidden`).
         "hidden_months": hidden_months,
-        # [딜소개 메모 → 활동 이력](#52) — `딜소개` 달 칸이 있는 탭의 주인 · 관리자
-        # 에게만 선다. 서버가 보는 판정(`routers/contacts.memo_intro_apply`)과 같다.
-        "memo_intro": bool(selected and memo_intro.target_columns(all_months)
+        # [딜소개·IR 메모 → 활동 이력](#52) — `딜소개` 또는 `IR 요청` 달 칸이 있는
+        # 탭의 주인 · 관리자에게만 선다. 서버가 보는 판정
+        # (`routers/contacts.memo_intro_apply`)과 같다.
+        "memo_intro": bool(selected and memo_intro.memo_columns(all_months)
                            and sheet_owner.may_add_row(db, user, selected)),
         # [이름 저장] — 탭 주인 · 관리자에게만 선다. 서버가 보는 판정
         # (`routers/contacts.rename_list_sheet`)과 같다.

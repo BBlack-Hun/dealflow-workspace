@@ -504,13 +504,13 @@
        실은 내려받기는 투자사 표 한 장이라(`routers/data_io.export_contacts`),
        기업 명단을 보면서 누르면 투자사 명함 칸이 담긴 파일이 온다 — 명단을
        골라 그 명단 칸으로 받는다. #}
-    {# 그룹웨어로 안 보내고 탭의 `N월 1차 딜소개` 칸에 메모로 적는 탭(#52).
+    {# 그룹웨어로 안 보내고 탭의 `N월 1차 딜소개` · `N월 IR 요청` 칸에 메모로 적는 탭(#52).
        누르면 먼저 무엇을 적고 거두는지 보여 주고, 확인해야 반영한다
        (`js/memo_intro.js` → `/api/contacts/memo-intro`). #}
     {% if memo_intro %}
     <button type="button" class="secondary-btn" id="memo-intro-btn"
             data-sheet="{{ selected_sheet }}"
-            title="이 탭의 딜소개 메모를 활동 이력·업무 보고에 직접 보낸 기록으로 반영합니다">딜소개 메모 → 활동 이력</button>
+            title="이 탭의 딜소개 메모는 직접 보낸 딜소개로, IR 요청 메모 중 '전달'이 붙은 기업은 IR 요청 기록으로 활동 이력에 반영합니다(IR 요청은 월간 스타트업 발송에도 잡힙니다)">딜소개·IR 메모 → 활동 이력</button>
     {% endif %}
     {% if not list_view %}
     <a class="secondary-btn" download
