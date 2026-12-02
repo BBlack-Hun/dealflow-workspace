@@ -264,22 +264,23 @@ def _adoptable(db: Session, people, today: date) -> tuple:
     shortcut: 메모에서 `전달` 을 지워도 옮긴 앱 요청은 안 거둔다([앱 기록으로] 와 같다) —
     딜 진행 관리에서 지운다. 잦아지면 `ADOPT_NOTE` 줄을 거두는 판을 더한다.
     """
-    ids = {p.id for p in people}
+    by_id = {p.id: p for p in people}
     rows = [e for e in memo_delivered.entries(db, today)
-            if e["contact_id"] in ids and e["company"]
+            if e["contact_id"] in by_id and e["company"]
             and START <= (e["date"] or f"{e['month']}-01") <= today.isoformat()]
     if not rows:
         return [], []
     app = memo_delivered.app_delivered(db)
     index = _Index(db.execute(select(IrCompany)).scalars().all(),
                    db.execute(select(SeriesACompany.name)).scalars())
-    names = {p.id: p.name or "" for p in people}
     adopt, unknown = [], []
     for e in rows:
         if memo_delivered.overlaps(e, app):
             continue
-        item = {**e, "company_id": index.find(e["company"])[0],
-                "name": names.get(e["contact_id"], "")}
+        person = by_id[e["contact_id"]]
+        # 담당은 명단 주인 — 주인 표가 없는 탭이면 그 줄의 담당자(빈 담당으로 넣지 않는다).
+        item = {**e, "owner": e["owner"] or person.user_id,
+                "company_id": index.find(e["company"])[0], "name": person.name or ""}
         (adopt if item["company_id"] else unknown).append(item)
     return adopt, unknown
 
