@@ -802,7 +802,8 @@
     </div>
     {% if done_requests|length > done_limit %}
     <p><button type="button" class="btn" data-testid="delivered-more"
-               onclick="document.querySelectorAll('#delivered-table tr.more-row').forEach(function (r) { r.hidden = false; }); this.parentNode.remove();">더 보기 — 나머지 {{ done_requests|length - done_limit }}건</button></p>
+               aria-controls="delivered-table" aria-expanded="false"
+               onclick="var rows = document.querySelectorAll('#delivered-table tr.more-row'); rows.forEach(function (r) { r.hidden = false; }); this.setAttribute('aria-expanded', 'true'); this.hidden = true; if (rows.length) { rows[0].setAttribute('tabindex', '-1'); rows[0].focus(); }">더 보기 — 나머지 {{ done_requests|length - done_limit }}건</button></p>
     {% endif %}
     {% else %}<p class="muted">아직 없습니다.</p>{% endif %}
   </section>

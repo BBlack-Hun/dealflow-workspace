@@ -1178,19 +1178,32 @@ RECORD_SENT_USERS = frozenset({1})
 
 def record_sent(db: Session, user_id: int, contact_id: int, company_id: Optional[int],
                 company_name: str, day: str) -> Optional[IrRequest]:
-    """요청 줄 없이 보낸 IR 자료 → 전달 완료 요청 줄 하나. 그날 이미 있으면 안 만든다.
+    """요청 줄 없이 보낸 IR 자료 → 전달 완료 요청 줄 하나. 겹치면 안 만든다.
 
-    요청일은 보낸 날이다 — 카톡으로 요청받은 날을 앱은 모른다. 같은 날 · 같은 담당자 ·
-    같은 기업의 전달 줄이 있으면(다시 보냄 · 메일과 카톡 둘 다) 그대로 둔다.
+    요청일은 보낸 날이다 — 카톡으로 요청받은 날을 앱은 모른다. 같은 사람(투자사+이름 —
+    팀원 명단에 따로 있는 줄 포함) · 같은 기업(번호 또는 이름 — 닫기와 같은 맞춤)의 줄 중
+      · 그날 전달된 줄이 있으면(다시 보냄 · 메일과 카톡 둘 다)
+      · 그날까지 받은 **요청받음 · 보내지 않음** 줄이 있으면(다른 줄에 열려 있거나 사람이
+        보내지 않기로 한 건 — 겹친 줄을 만들지 않고 그 줄을 사람이 고친다)
+    그대로 둔다.
     """
+    from .ir_no_meeting import _person      # 그 모듈이 이 모듈을 읽는다 — 순환을 피한다
+
+    contact = db.get(VcContact, contact_id)
+    ids = [contact_id]
+    if contact is not None and _person(contact)[0] != "#":
+        me = _person(contact)
+        bare = re.sub(r"\s+", "", contact.name or "")
+        ids = [c.id for c in db.execute(
+            select(VcContact).where(func.replace(VcContact.name, " ", "") == bare)
+        ).scalars().all() if _person(c) == me] or [contact_id]
     key = _key(company_name)
-    for row in db.execute(
-        select(IrRequest).where(IrRequest.contact_id == contact_id,
-                                IrRequest.status.in_(SENT_STATUSES))
-    ).scalars().all():
-        same = (row.company_id == company_id) if (company_id and row.company_id) \
-            else _key(row.company_name) == key
-        if same and (row.delivered_at or "")[:10] == day:
+    for row in db.execute(select(IrRequest).where(IrRequest.contact_id.in_(ids))).scalars().all():
+        if not ((company_id and row.company_id == company_id) or _key(row.company_name) == key):
+            continue
+        if row.status in SENT_STATUSES and (row.delivered_at or "")[:10] == day:
+            return None
+        if row.status in ("open", "dropped") and (row.requested_at or "")[:10] <= day:
             return None
     row = IrRequest(user_id=user_id, contact_id=contact_id, company_id=company_id,
                     company_name=company_name, requested_at=day, status="open",

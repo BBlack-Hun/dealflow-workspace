@@ -121,3 +121,63 @@ def test_other_accounts_sends_are_left_as_before(db, users, sent):
     pipeline.close_requests_for(db, sent["job"], sent["contact"].id, DAY)
     db.commit()
     assert _rows(db) == []
+
+
+def test_the_ceo_monthly_letter_does_not_list_them_as_requests(db, users, sent):
+    """대표에게 나가는 '요청한 투자사' 글에는 안 싣는다 — 청하지 않았는데 먼저 보낸 것도
+    섞일 수 있다(12/02, 넣을지는 사용자 결정 대기)."""
+    from app.services import ir_monthly, pipeline
+
+    pipeline.close_requests_for(db, sent["job"], sent["contact"].id, DAY)
+    db.commit()
+    got = ir_monthly.monthly_requests(db, "2026-10", cumulative=True)
+    assert got.by_company == {}
+
+
+def test_an_open_request_on_a_colleagues_row_of_the_same_person(db, users, sent):
+    """같은 분(투자사+이름)이 팀원 명단에 따로 있고 그 줄에 요청받음이 있다 — 겹친 줄을 안 만든다."""
+    from app.models import IrRequest, VcContact
+    from app.services import pipeline
+
+    twin = VcContact(user_id=users["u2"].id, name="가 담당", firm="가나벤처스")
+    db.add(twin)
+    db.flush()
+    db.add(IrRequest(user_id=users["u2"].id, contact_id=twin.id, company_id=sent["medi"].id,
+                     company_name="샘플메디", requested_at="2026-10-10", status="open"))
+    db.commit()
+    pipeline.close_requests_for(db, sent["job"], sent["contact"].id, DAY)
+    db.commit()
+    assert sorted((r.company_name, r.status) for r in _rows(db)) == [
+        ("샘플메디", "open"), ("샘플시리즈", "delivered"), ("샘플애그", "delivered")]
+
+
+def test_a_dropped_request_is_not_doubled(db, users, sent):
+    """사람이 '보내지 않음' 으로 둔 기업이 회차에 실려 나갔다 — 새 줄 대신 그 줄을 사람이 고친다."""
+    from app.models import IrRequest
+    from app.services import pipeline
+
+    db.add(IrRequest(user_id=users["u1"].id, contact_id=sent["contact"].id,
+                     company_id=sent["medi"].id, company_name="샘플메디",
+                     requested_at="2026-10-10", status="dropped"))
+    db.commit()
+    pipeline.close_requests_for(db, sent["job"], sent["contact"].id, DAY)
+    db.commit()
+    assert sorted((r.company_name, r.status) for r in _rows(db)) == [
+        ("샘플메디", "dropped"), ("샘플시리즈", "delivered"), ("샘플애그", "delivered")]
+
+
+def test_a_request_closed_by_name_is_not_doubled_on_a_second_call(db, users, sent):
+    """열린 요청이 같은 이름의 다른 기업 줄(중복 기업)을 가리켜도 — 닫기와 같은 맞춤(번호 또는 이름)."""
+    from app.models import IrCompany, IrRequest
+    from app.services import pipeline
+
+    dup = IrCompany(name="샘플메디")
+    db.add(dup)
+    db.flush()
+    db.add(IrRequest(user_id=users["u1"].id, contact_id=sent["contact"].id, company_id=dup.id,
+                     company_name="샘플메디", requested_at="2026-10-10", status="open"))
+    db.commit()
+    pipeline.close_requests_for(db, sent["job"], sent["contact"].id, DAY)
+    pipeline.close_requests_for(db, sent["job"], sent["contact"].id, DAY)
+    db.commit()
+    assert sorted(r.company_name for r in _rows(db)) == ["샘플메디", "샘플시리즈", "샘플애그"]
