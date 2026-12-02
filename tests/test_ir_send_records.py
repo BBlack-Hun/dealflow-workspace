@@ -151,19 +151,21 @@ def test_an_open_request_on_a_colleagues_row_of_the_same_person(db, users, sent)
         ("샘플메디", "open"), ("샘플시리즈", "delivered"), ("샘플애그", "delivered")]
 
 
-def test_a_dropped_request_is_not_doubled(db, users, sent):
-    """사람이 '보내지 않음' 으로 둔 기업이 회차에 실려 나갔다 — 새 줄 대신 그 줄을 사람이 고친다."""
+def test_a_dropped_request_is_closed_when_it_actually_goes(db, users, sent):
+    """사람이 '보내지 않음' 으로 둔 기업이 회차에 실려 나갔다 — 실제로 나갔으니 그 줄을 전달로
+    닫는다(겹친 줄을 만들지도, 기록을 빠뜨리지도 않는다). 오래전 것이어도 같다."""
     from app.models import IrRequest
     from app.services import pipeline
 
     db.add(IrRequest(user_id=users["u1"].id, contact_id=sent["contact"].id,
                      company_id=sent["medi"].id, company_name="샘플메디",
-                     requested_at="2026-10-10", status="dropped"))
+                     requested_at="2026-03-05", status="dropped"))
     db.commit()
     pipeline.close_requests_for(db, sent["job"], sent["contact"].id, DAY)
     db.commit()
-    assert sorted((r.company_name, r.status) for r in _rows(db)) == [
-        ("샘플메디", "dropped"), ("샘플시리즈", "delivered"), ("샘플애그", "delivered")]
+    assert sorted((r.company_name, r.status, r.delivered_at) for r in _rows(db)) == [
+        ("샘플메디", "delivered", "2026-10-14"), ("샘플시리즈", "delivered", "2026-10-14"),
+        ("샘플애그", "delivered", "2026-10-14")]
 
 
 def test_a_request_closed_by_name_is_not_doubled_on_a_second_call(db, users, sent):
@@ -181,3 +183,18 @@ def test_a_request_closed_by_name_is_not_doubled_on_a_second_call(db, users, sen
     pipeline.close_requests_for(db, sent["job"], sent["contact"].id, DAY)
     db.commit()
     assert sorted(r.company_name for r in _rows(db)) == ["샘플메디", "샘플시리즈", "샘플애그"]
+
+
+def test_other_accounts_keep_their_dropped_rows(db, users, sent):
+    """보내지 않음 줄을 닫는 것도 김정훈 계정만 — 다른 팀원 잡은 예전처럼 열린 요청만 닫는다."""
+    from app.models import IrRequest
+    from app.services import pipeline
+
+    sent["job"].user_id = users["u2"].id
+    db.add(IrRequest(user_id=users["u2"].id, contact_id=sent["contact"].id,
+                     company_id=sent["medi"].id, company_name="샘플메디",
+                     requested_at="2026-10-10", status="dropped"))
+    db.commit()
+    pipeline.close_requests_for(db, sent["job"], sent["contact"].id, DAY)
+    db.commit()
+    assert [(r.company_name, r.status) for r in _rows(db)] == [("샘플메디", "dropped")]
