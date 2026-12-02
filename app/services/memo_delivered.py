@@ -130,7 +130,7 @@ def _same_company(a: str, b: str) -> bool:
 
 
 def entries(db: Session, today: date) -> List[dict]:
-    """명단 칸에서 읽은 전달 **전부** — `{owner, contact_id, person, month, date, company}`.
+    """명단 칸에서 읽은 전달 **전부** — `{owner, contact_id, person, month, date, company, column_id}`.
 
     `date` 는 글 앞 날짜(`YYYY-MM-DD` — 날짜가 없으면 빈 글자). `company` 가 빈 글자면
     기업을 못 읽은 회차다. 같은 사람 · 달 · 기업은 한 번만 싣는다
@@ -167,7 +167,8 @@ def entries(db: Session, today: date) -> List[dict]:
                         seen.add(key)
                         out.append({"owner": owners.get(sheet), "contact_id": person.id,
                                     "person": who, "month": month, "company": name,
-                                    "date": f"{month}-{day[1]:02d}" if day else ""})
+                                    "date": f"{month}-{day[1]:02d}" if day else "",
+                                    "column_id": col.id})
     return out
 
 
@@ -191,6 +192,10 @@ def overlaps(row: dict, app: Dict[tuple, List[str]]) -> bool:
 
 #: 명단 기록을 앱 요청으로 옮긴 줄의 비고 — [앱 기록으로] · 메모 단추가 같이 쓴다.
 ADOPT_NOTE = "명단 기록에서 옮김"
+#: 앱의 요청받음 줄을 메모 단추가 메모 날짜로 닫았을 때 비고 끝에 붙는 말.
+CLOSE_NOTE = "명단 기록으로 전달 처리"
+#: 손으로 보내는 탭의 줄이라는 표시 — A2 미팅 요청 자동화가 기준일로 쓰지 않는다.
+MEMO_MARKS = (ADOPT_NOTE, CLOSE_NOTE)
 
 
 def to_request(entry: dict, company_id: Optional[int], user_id: Optional[int]) -> IrRequest:
