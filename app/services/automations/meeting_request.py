@@ -37,7 +37,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Dict, List, Optional
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from ... import clock
@@ -102,9 +102,10 @@ def anchors(db: Session, since: str) -> Dict[int, str]:
     for contact_id, when in db.execute(
         select(IrRequest.contact_id, func.max(IrRequest.delivered_at))
         .where(IrRequest.status == "delivered", IrRequest.delivered_at.isnot(None),
-               # 명단 기록에서 옮긴 줄(`memo_delivered.ADOPT_NOTE`)은 손으로 보내는 탭의
-               # 것이다 — 앱이 미팅 요청을 또 보내면 같은 말이 두 번 나간다.
-               or_(IrRequest.note.is_(None), IrRequest.note != memo_delivered.ADOPT_NOTE))
+               # 명단 기록에서 옮기거나 닫은 줄(`memo_delivered.MEMO_MARKS`)은 손으로 보내는
+               # 탭의 것이다 — 앱이 미팅 요청을 또 보내면 같은 말이 두 번 나간다.
+               or_(IrRequest.note.is_(None),
+                   and_(*(~IrRequest.note.contains(m) for m in memo_delivered.MEMO_MARKS))))
         .group_by(IrRequest.contact_id)
     ).all():
         note(contact_id, when)

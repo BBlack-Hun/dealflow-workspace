@@ -449,22 +449,102 @@ def test_other_tabs_ir_column_is_not_read(client, db, tab, users, monkeypatch):
     assert _requests(db) == []
 
 
-def test_an_open_app_request_is_left_for_the_deal_screen(db, tab, users):
-    """앱에 요청받음 줄이 있으면 새 줄을 안 만든다 — 같은 건이 두 줄이 된다."""
+def test_my_open_app_request_is_closed_on_the_memo_date(db, tab, users):
+    """내 담당의 요청받음 줄은 새 줄 대신 메모 날짜로 닫는다 — 같은 건이 두 줄이 안 된다."""
     from app.models import IrCompany, IrRequest
-    from app.services import report
+    from app.services import memo_delivered, report
+    from app.services.automations import meeting_request
 
     db.add(IrCompany(name="샘플가"))
     db.add(IrRequest(user_id=users["u1"].id, contact_id=tab["가담당"].id,
-                     company_name="샘플가", requested_at="2026-10-02", status="open"))
+                     company_name="샘플가", requested_at="2026-09-29", status="open"))
     db.commit()
     _memo(db, tab, tab["가담당"], {IR: "10/8 샘플가 전달"})
 
     p = _run(db)
-    assert p["adopt"] == []
+    assert p["adopt"] == [] and [e["company"] for e in p["adopt_close"]] == ["샘플가"]
+    assert [(r.status, r.requested_at, r.delivered_at, r.delivered_time, r.note)
+            for r in _requests(db)] == [
+        ("delivered", "2026-09-29", "2026-10-08", None, memo_delivered.CLOSE_NOTE)]
+    assert report.monthly(db, 2026, 9, users["u1"], TODAY)["ir_requested"] == 1
+    # 손으로 보내는 탭의 줄 — A2 기준일이 아니다.
+    assert meeting_request.anchors(db, "2026-10-01") == {}
+    # 다시 눌러도 그대로.
+    again = _run(db)
+    assert again["adopt"] == again["adopt_close"] == [] and len(_requests(db)) == 1
+
+
+def test_an_app_request_delivered_in_another_month_is_the_same_case(db, tab, users):
+    """[전달] 을 늦게 눌러 전달 달이 메모 달과 달라도 같은 건 — 또 옮기지 않는다."""
+    from app.models import IrCompany, IrRequest
+
+    db.add(IrCompany(name="샘플가"))
+    db.add(IrRequest(user_id=users["u1"].id, contact_id=tab["가담당"].id,
+                     company_name="샘플가", requested_at="2026-09-29",
+                     status="delivered", delivered_at="2026-09-30"))
+    db.commit()
+    _memo(db, tab, tab["가담당"], {IR: "10/8 샘플가 전달"})
+    p = _run(db)
+    assert p["adopt"] == p["adopt_close"] == [] and len(_requests(db)) == 1
+
+
+def test_a_request_that_came_after_the_memo_date_is_left_open(db, tab, users):
+    """메모 전달 뒤에 새로 들어온 요청은 아직 안 보낸 것 — 닫지 않는다."""
+    from app.models import IrCompany, IrRequest
+
+    db.add(IrCompany(name="샘플가"))
+    db.add(IrRequest(user_id=users["u1"].id, contact_id=tab["가담당"].id,
+                     company_name="샘플가", requested_at="2026-10-15", status="open"))
+    db.commit()
+    _memo(db, tab, tab["가담당"], {IR: "10/8 샘플가 전달"})
+    p = _run(db)
+    assert p["adopt_close"] == [] and len(p["adopt"]) == 1
+    assert sorted((r.requested_at, r.status) for r in _requests(db)) == [
+        ("2026-10-08", "delivered"), ("2026-10-15", "open")]
+
+
+def test_a_colleagues_open_request_for_the_same_person_is_not_touched(db, tab, users):
+    """같은 심사역(투자사+이름)이 다른 팀원 탭에 따로 있고 거기 요청받음 줄이 있다."""
+    from app.models import IrCompany, IrRequest, VcContact
+
+    db.add(IrCompany(name="샘플가"))
+    twin = VcContact(user_id=users["u2"].id, name="가담당", firm="가나벤처스",
+                     source_sheet=TAB_B)
+    db.add(twin)
+    db.flush()
+    db.add(IrRequest(user_id=users["u2"].id, contact_id=twin.id, company_name="샘플가",
+                     requested_at="2026-10-02", status="open"))
+    db.commit()
+    _memo(db, tab, tab["가담당"], {IR: "10/8 샘플가 전달"})
+    p = _run(db)
+    assert p["adopt"] == p["adopt_close"] == []
     assert [e["company"] for e in p["adopt_open"]] == ["샘플가"]
     assert [r.status for r in _requests(db)] == ["open"]
-    assert report.monthly(db, 2026, 10, users["u1"], TODAY)["ir_requested"] == 1
+
+
+def test_an_app_row_with_the_same_company_number_but_other_spelling(db, tab, users):
+    from app.models import IrCompany, IrRequest
+
+    company = IrCompany(name="샘플가")
+    db.add(company)
+    db.flush()
+    db.add(IrRequest(user_id=users["u1"].id, contact_id=tab["가담당"].id,
+                     company_id=company.id, company_name="SampleGa",
+                     requested_at="2026-10-02", status="delivered", delivered_at="2026-10-03"))
+    db.commit()
+    _memo(db, tab, tab["가담당"], {IR: "10/8 샘플가 전달"})
+    p = _run(db)
+    assert p["adopt"] == [] and len(_requests(db)) == 1
+
+
+def test_an_impossible_date_is_not_adopted(db, tab):
+    from app.models import IrCompany
+
+    db.add(IrCompany(name="샘플가"))
+    db.commit()
+    _memo(db, tab, tab["가담당"], {IR: "11/31 샘플가 전달"})
+    p = memo_intro.plan(db, SHEET, today=date(2026, 12, 2))
+    assert p["adopt"] == [] and p["adopt_close"] == []
 
 
 def test_a_round_without_a_date_is_not_adopted(db, tab):

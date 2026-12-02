@@ -56,10 +56,12 @@
     if (unknown.length) lines = lines.concat(list(unknown, function (e) {
       return (e.name || "(이름 없음)") + " · " + e.month + " · " + e.company;
     }));
-    var waiting = p.adopt_open || [];
+    var closing = p.adopt_close || [], waiting = p.adopt_open || [];
+    if (closing.length) {
+      lines.push("· 딜 진행 관리 '요청받음' 줄을 메모 날짜로 전달 완료 처리 " + closing.length + "건");
+    }
     if (waiting.length) {
-      lines.push("· 앱에 '요청받음' 줄이 있어 건너뜀 " + waiting.length +
-                 "건 — 딜 진행 관리에서 [전달]로 닫아 주세요");
+      lines.push("· 다른 팀원의 '요청받음' 줄이 있어 건너뜀 " + waiting.length + "건");
       lines = lines.concat(list(waiting, function (e) {
         return (e.name || "(이름 없음)") + " · " + e.month + " · " + e.company;
       }));
@@ -83,7 +85,8 @@
         return;
       }
       var p = res.d.plan;
-      if (!p.add.length && !p.retract.length && !(p.adopt || []).length) {
+      if (!p.add.length && !p.retract.length && !(p.adopt || []).length &&
+          !(p.adopt_close || []).length) {
         alert(planText(p) + "\n\n반영할 것이 없습니다.");
         reset();
         return;

@@ -192,6 +192,10 @@ def overlaps(row: dict, app: Dict[tuple, List[str]]) -> bool:
 
 #: 명단 기록을 앱 요청으로 옮긴 줄의 비고 — [앱 기록으로] · 메모 단추가 같이 쓴다.
 ADOPT_NOTE = "명단 기록에서 옮김"
+#: 앱의 요청받음 줄을 메모 단추가 메모 날짜로 닫았을 때 비고 끝에 붙는 말.
+CLOSE_NOTE = "명단 기록으로 전달 처리"
+#: 손으로 보내는 탭의 줄이라는 표시 — A2 미팅 요청 자동화가 기준일로 쓰지 않는다.
+MEMO_MARKS = (ADOPT_NOTE, CLOSE_NOTE)
 
 
 def to_request(entry: dict, company_id: Optional[int], user_id: Optional[int]) -> IrRequest:
