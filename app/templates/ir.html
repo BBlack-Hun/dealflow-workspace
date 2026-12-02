@@ -697,9 +697,11 @@
       </tr></thead>
       <tbody>
         {# 지난 줄은 위에 세워 두고(`routers/ir.py`), 20줄이 넘더라도
-           **한 줄도 안 자른다**. 재촉할 것이 잘려 안 보이면 세는 뜻이 없다. #}
-        {% for r in done_requests[:done_limit] %}
-        <tr class="{% if r.meeting_ask_overdue %}overdue-row{% endif %}">
+           **한 줄도 안 자른다**. 재촉할 것이 잘려 안 보이면 세는 뜻이 없다.
+           나머지 줄은 숨겨 두고 아래 [더 보기] 로 편다(12/02 — 제목은 114건인데
+           20줄만 보여 나머지를 볼 길이 없었다). #}
+        {% for r in done_requests %}
+        <tr class="{% if r.meeting_ask_overdue %}overdue-row{% endif %}{% if loop.index > done_limit %} more-row{% endif %}"{% if loop.index > done_limit %} hidden{% endif %}>
           <td class="muted">{{ r.requested_at }}</td>
           {#
             투자사명을 누르면 **딜 제안 관리의 `IR 자료 검토 요청`** 으로 넘어간다 —
@@ -798,6 +800,10 @@
       </tbody>
     </table>
     </div>
+    {% if done_requests|length > done_limit %}
+    <p><button type="button" class="btn" data-testid="delivered-more"
+               onclick="document.querySelectorAll('#delivered-table tr.more-row').forEach(function (r) { r.hidden = false; }); this.parentNode.remove();">더 보기 — 나머지 {{ done_requests|length - done_limit }}건</button></p>
+    {% endif %}
     {% else %}<p class="muted">아직 없습니다.</p>{% endif %}
   </section>
 </div>

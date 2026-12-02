@@ -242,9 +242,9 @@ def test_ir_delivery_send_raises_to_ir_sent_without_a_request_row(db, contact):
     """자료를 보냈으면 `IR 자료 전달` 이다 — 요청 줄이 없어도.
 
     `IrRequest.status == "delivered"` 도 같은 칸을 올리지만 둘이 겹치지 않는
-    자리가 있다: 딜 제안 관리에서 요청 줄 없이 바로 보낸 건은 `IrRequest` 에
-    아무 자국도 안 남는다(`pipeline.close_requests_for` 는 **이름이 맞는
-    `open`** 요청만 닫는다). 그때 근거가 되는 것은 나간 발송 건뿐이다.
+    자리가 있다: 12/02 전에 딜 제안 관리에서 요청 줄 없이 바로 보낸 건은
+    `IrRequest` 에 아무 자국도 안 남았다(그 뒤로는 `pipeline.record_sent` 가 전달 줄을
+    만든다 — 옛 건은 옮긴 것만 있다). 그때 근거가 되는 것은 나간 발송 건뿐이다.
     """
     _item(db, _job(db, contact, kind="ir_delivery"), contact.id)
     db.commit()
