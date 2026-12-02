@@ -57,12 +57,14 @@ IR 자료 전달(`ir_delivery`) 줄은 만들지 않는다 — 업무 보고는 
     섞여 권한 확인(`_owned`)에 걸려 단추 전체가 막히거나 남의 담당으로 요청이 생긴다.
   * 날짜를 적은 회차만 — 활동 이력도 날짜 없는 회차는 건너뛴다(지어낸 1일을 안 쓴다).
   * 같은 사람(투자사+이름 — `overlaps` 와 같은 키) · 기업의 앱 줄을 먼저 본다. 기업은
-    이름 비교키 또는 기업 번호가 같으면 같은 기업이다. 메모 날짜 **이전에 요청받은** 줄만 —
-      - 전달 · 드랍 줄이 있으면 건너뛴다. 달이 달라도 같은 건이다(전달을 늦게 눌렀다).
+    양쪽 다 기업 번호가 있으면 번호로만, 아니면 이름 비교키로 본다. 메모 날짜 **이전에
+    요청받은** 줄만, 이 차례로 —
       - **내 담당의 요청받음(open)** 줄이면 새로 만들지 않고 그 줄을 메모 날짜로 닫는다
         (`adopt_close` · `pipeline.deliver` — [전달] 단추와 같은 함수, 비고에 `CLOSE_NOTE`).
         사람에게 [전달] 을 누르게 하면 전달일이 그날로 적혀 다음 판에 또 옮겨진다.
       - 다른 팀원의 요청받음 줄이면 손대지 않고 건너뛴다(`adopt_open`).
+      - 전달 · 드랍 줄이 있으면 건너뛴다(`adopt_done`). 달이 달라도 같은 건으로 본다
+        (전달을 늦게 눌렀다) — 몇 달 뒤 다시 보낸 건이면 업무 보고에는 명단 기록으로 남는다.
   * 한 판 안에서 같은 사람 · 기업 · 달은 한 번(비슷한 이름 둘이 같은 기업으로 찾아진다).
   * 없는 날짜(`11/31`)는 건너뛴다 — 활동 이력도 `날짜 없음` 으로 뺀다.
 
@@ -272,7 +274,7 @@ def plan(db: Session, sheet: str, today: Optional[date] = None) -> dict:
     ir_cols = {c.id for c in memo_delivered.target_columns(
         contact_columns.month_columns(db, sheet, create=False))}
     (out["adopt"], out["adopt_unknown"], out["adopt_close"],
-     out["adopt_open"]) = _adoptable(db, people, ir_cols, today)
+     out["adopt_open"], out["adopt_done"]) = _adoptable(db, people, ir_cols, today)
     out["contact_ids"] = sorted(touched | {row.contact_id for row in retract}
                                 | {e["contact_id"] for e in out["adopt"] + out["adopt_close"]})
     return out
@@ -287,7 +289,8 @@ def _real_day(value: str) -> bool:
 
 def _adoptable(db: Session, people, ir_cols, today: date) -> tuple:
     """앱 IR 요청으로 옮길 명단 기록 — `(새로 만들 것, IR 목록에서 못 찾은 것,
-    내 요청받음 줄을 메모 날짜로 닫을 것, 다른 팀원 요청받음 줄이라 건너뛴 것)`.
+    내 요청받음 줄을 메모 날짜로 닫을 것, 다른 팀원 요청받음 줄이라 건너뛴 것,
+    앱에 전달 줄이 이미 있어 건너뛴 것)`.
 
     shortcut: 메모에서 `전달` 을 지우거나 날짜 · 기업을 고쳐도 옮긴 앱 요청은 안 거둔다
     ([앱 기록으로] 와 같다) — 고친 회차는 다시 옮겨질 수 있어 딜 진행 관리에서 지운다.
@@ -298,7 +301,7 @@ def _adoptable(db: Session, people, ir_cols, today: date) -> tuple:
             if e["contact_id"] in by_id and e["column_id"] in ir_cols
             and e["company"] and _real_day(e["date"]) and START <= e["date"] <= today.isoformat()]
     if not rows:
-        return [], [], [], []
+        return [], [], [], [], []
     app = memo_delivered.app_delivered(db)
     index = _Index(db.execute(select(IrCompany)).scalars().all(),
                    db.execute(select(SeriesACompany.name)).scalars())
@@ -308,33 +311,43 @@ def _adoptable(db: Session, people, ir_cols, today: date) -> tuple:
             select(IrRequest, VcContact).join(VcContact, VcContact.id == IrRequest.contact_id)
             .where(IrRequest.status.in_(("open",) + tuple(SENT_STATUSES)))).all():
         app_rows.setdefault(memo_delivered._person(contact), []).append(req)
-    adopt, unknown, close, waiting, seen = [], [], [], [], set()
+    adopt, unknown, close, waiting, done, seen = [], [], [], [], [], set()
     for e in rows:
-        if memo_delivered.overlaps(e, app):
-            continue
         person = by_id[e["contact_id"]]
         # 담당은 명단 주인 — 주인 표가 없는 탭이면 그 줄의 담당자(빈 담당으로 넣지 않는다).
         owner = e["owner"] or person.user_id
         company_id = index.find(e["company"])[0]
         item = {**e, "owner": owner, "company_id": company_id, "name": person.name or ""}
         key = memo_delivered._key(e["company"])
+
+        def same_company(r) -> bool:
+            # 양쪽 다 기업 번호가 있으면 번호로만 — 이름 부분 일치로 `샘플가` 메모가
+            # `샘플가랩` 요청을 닫으면 안 보낸 요청이 목록에서 사라진다.
+            if company_id and r.company_id:
+                return r.company_id == company_id
+            return memo_delivered._same_company(key, memo_delivered._key(r.company_name))
+
         same = [r for r in app_rows.get(e["person"], [])
-                if (r.requested_at or "") <= e["date"]
-                and (memo_delivered._same_company(key, memo_delivered._key(r.company_name))
-                     or (company_id and r.company_id == company_id))]
-        if any(r.status != "open" for r in same):
-            continue
-        mine = sorted((r for r in same if r.user_id == owner), key=lambda r: r.requested_at or "")
+                if (r.requested_at or "") <= e["date"] and same_company(r)]
+        opened = sorted((r for r in same if r.status == "open"),
+                        key=lambda r: r.requested_at or "")
+        # 요청받음 줄을 먼저 본다 — 예전 전달 줄 뒤에 다시 들어온 요청이 남아 있으면 이 메모가
+        # 그것을 보낸 것이다.
+        mine = [r for r in opened if r.user_id == owner]
         if mine:
             close.append({**item, "close_id": mine[0].id})
-        elif same:
+        elif opened:
             waiting.append(item)
+        elif memo_delivered.overlaps(e, app):
+            continue                # 이미 옮긴 줄 · 같은 달 앱 전달 — 매번 밝히면 소음이다
+        elif same:
+            done.append(item)       # 앱에 이미 전달 줄 — 달이 달라도 같은 건으로 본다
         elif not company_id:
             unknown.append(item)
         elif (e["person"], company_id, e["month"]) not in seen:
             seen.add((e["person"], company_id, e["month"]))
             adopt.append(item)
-    return adopt, unknown, close, waiting
+    return adopt, unknown, close, waiting, done
 
 
 def _content(kind: str, count: int) -> str:

@@ -486,6 +486,42 @@ def test_an_app_request_delivered_in_another_month_is_the_same_case(db, tab, use
     _memo(db, tab, tab["가담당"], {IR: "10/8 샘플가 전달"})
     p = _run(db)
     assert p["adopt"] == p["adopt_close"] == [] and len(_requests(db)) == 1
+    assert [e["company"] for e in p["adopt_done"]] == ["샘플가"]
+
+
+def test_a_repeat_request_after_an_earlier_delivery_is_closed(db, tab, users):
+    """앞서 전달한 뒤 같은 기업을 다시 요청받은 줄 — 그 뒤 메모 전달이 그것을 닫는다."""
+    from app.models import IrCompany, IrRequest
+
+    db.add(IrCompany(name="샘플가"))
+    db.add_all([
+        IrRequest(user_id=users["u1"].id, contact_id=tab["가담당"].id, company_name="샘플가",
+                  requested_at="2026-10-02", status="delivered", delivered_at="2026-10-03"),
+        IrRequest(user_id=users["u1"].id, contact_id=tab["가담당"].id, company_name="샘플가",
+                  requested_at="2026-10-09", status="open")])
+    db.commit()
+    _memo(db, tab, tab["가담당"], {IR: "10/14 샘플가 전달"})
+    p = _run(db)
+    assert len(p["adopt_close"]) == 1 and p["adopt"] == []
+    assert [(r.requested_at, r.status, r.delivered_at) for r in _requests(db)] == [
+        ("2026-10-02", "delivered", "2026-10-03"), ("2026-10-09", "delivered", "2026-10-14")]
+
+
+def test_a_similar_named_companys_request_is_not_closed(db, tab, users):
+    """`샘플가` 메모가 `샘플가랩` 요청을 닫으면 안 된다 — 둘 다 기업 번호가 있으면 번호로 본다."""
+    from app.models import IrCompany, IrRequest
+
+    ga, lab = IrCompany(name="샘플가"), IrCompany(name="샘플가랩")
+    db.add_all([ga, lab])
+    db.flush()
+    db.add(IrRequest(user_id=users["u1"].id, contact_id=tab["가담당"].id, company_id=lab.id,
+                     company_name="샘플가랩", requested_at="2026-10-02", status="open"))
+    db.commit()
+    _memo(db, tab, tab["가담당"], {IR: "10/8 샘플가 전달"})
+    p = _run(db)
+    assert p["adopt_close"] == [] and [e["company"] for e in p["adopt"]] == ["샘플가"]
+    assert sorted((r.company_name, r.status) for r in _requests(db)) == [
+        ("샘플가", "delivered"), ("샘플가랩", "open")]
 
 
 def test_a_request_that_came_after_the_memo_date_is_left_open(db, tab, users):
