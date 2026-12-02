@@ -507,6 +507,26 @@ def test_a_repeat_request_after_an_earlier_delivery_is_closed(db, tab, users):
         ("2026-10-02", "delivered", "2026-10-03"), ("2026-10-09", "delivered", "2026-10-14")]
 
 
+def test_an_open_request_is_not_closed_when_the_round_is_already_recorded(db, tab, users):
+    """이 회차를 이미 옮겼는데(#580 · [앱 기록으로]) 같은 건의 요청받음 줄이 남아 있다 —
+    또 닫으면 같은 전달이 두 줄이 된다."""
+    from app.models import IrCompany, IrRequest
+    from app.services import memo_delivered
+
+    db.add(IrCompany(name="샘플가"))
+    db.add_all([
+        IrRequest(user_id=users["u1"].id, contact_id=tab["가담당"].id, company_name="샘플가",
+                  requested_at="2026-10-02", status="open"),
+        IrRequest(user_id=users["u1"].id, contact_id=tab["가담당"].id, company_name="샘플가",
+                  requested_at="2026-10-08", status="delivered", delivered_at="2026-10-08",
+                  note=memo_delivered.ADOPT_NOTE)])
+    db.commit()
+    _memo(db, tab, tab["가담당"], {IR: "10/8 샘플가 전달"})
+    p = _run(db)
+    assert p["adopt"] == p["adopt_close"] == []
+    assert sorted(r.status for r in _requests(db)) == ["delivered", "open"]
+
+
 def test_a_similar_named_companys_request_is_not_closed(db, tab, users):
     """`샘플가` 메모가 `샘플가랩` 요청을 닫으면 안 된다 — 둘 다 기업 번호가 있으면 번호로 본다."""
     from app.models import IrCompany, IrRequest

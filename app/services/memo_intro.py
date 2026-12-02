@@ -329,6 +329,8 @@ def _adoptable(db: Session, people, ir_cols, today: date) -> tuple:
 
         same = [r for r in app_rows.get(e["person"], [])
                 if (r.requested_at or "") <= e["date"] and same_company(r)]
+        if any(r.status != "open" and (r.delivered_at or "")[:10] == e["date"] for r in same):
+            continue                # 이 회차는 이미 앱에 있다(옮겼거나 그날 전달) — 또 닫지 않는다
         opened = sorted((r for r in same if r.status == "open"),
                         key=lambda r: r.requested_at or "")
         # 요청받음 줄을 먼저 본다 — 예전 전달 줄 뒤에 다시 들어온 요청이 남아 있으면 이 메모가
