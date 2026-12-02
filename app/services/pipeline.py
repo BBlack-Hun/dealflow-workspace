@@ -1114,6 +1114,11 @@ def close_requests_for(db: Session, job, contact_id: int,
     Series A 이상 딜 소싱 기업은 회차의 `series_a_names` 에 이름으로 실린다(0118 —
     `deal_batch_companies` 는 IR 기업만 담는다). 그 이름은 **기업 번호 없이 적힌 요청**
     (`company_id` 가 빈 줄 — Series A 기업을 고른 그 길)에만 맞춘다.
+
+    **닫을 요청이 없던 기업은 전달 완료 요청 줄을 새로 만든다**(12/02 — `record_sent`,
+    `RECORD_SENT_USERS` 계정의 잡만).
+    카톡으로 요청받고 앱에 [IR 요청] 없이 바로 보내는 일이 잦아(김정훈 계정 9~11월
+    45건), 그 건은 딜 진행 관리 · 미팅 요청 확인 · 업무 보고 어디에도 안 섰다.
     """
     from ..models import DealBatch, DealBatchCompany
 
@@ -1125,26 +1130,90 @@ def close_requests_for(db: Session, job, contact_id: int,
         ).scalars().all()
     }
     batch = db.get(DealBatch, job.batch_id)
-    series_keys = {_key(n) for n in json.loads((batch and batch.series_a_names) or "[]")}
+    series = {_key(n): n for n in json.loads((batch and batch.series_a_names) or "[]")}
+    series_keys = set(series)
     if not sent_ids and not series_keys:
         return 0
-    sent_keys = {
-        _key(c.name) for c in db.execute(
+    sent_names = {
+        c.id: c.name for c in db.execute(
             select(IrCompany).where(IrCompany.id.in_(sent_ids))
         ).scalars().all()
     }
+    sent_keys = {_key(n) for n in sent_names.values()}
 
     closed = 0
+    hit_ids, hit_series = set(), set()
+    # 김정훈 계정(`RECORD_SENT_USERS`)은 **보내지 않음(dropped)** 줄도 닫는다 — 실제로 나갔으니
+    # 전달이 사실이고, 그대로 두면 그 뒤 보낸 자료가 어디에도 안 남는다(12/02 리뷰).
+    closable = ("open", "dropped") if job.user_id in RECORD_SENT_USERS else ("open",)
     for row in db.execute(
         select(IrRequest).where(IrRequest.contact_id == contact_id,
-                                IrRequest.status == "open")
+                                IrRequest.status.in_(closable))
     ).scalars().all():
-        matched = (row.company_id in sent_ids or _key(row.company_name) in sent_keys
-                   or (not row.company_id and _key(row.company_name) in series_keys))
+        key = _key(row.company_name)
+        matched = (row.company_id in sent_ids or key in sent_keys
+                   or (not row.company_id and key in series_keys))
         if matched:
             deliver(db, row, when)
             closed += 1
+            hit_ids |= {cid for cid, n in sent_names.items()
+                        if cid == row.company_id or _key(n) == key}
+            if not row.company_id and key in series_keys:
+                hit_series.add(key)
+    if job.user_id not in RECORD_SENT_USERS:
+        return closed
+    day = (when or date.today()).isoformat()
+    for cid, name in sent_names.items():
+        if cid not in hit_ids:
+            record_sent(db, job.user_id, contact_id, cid, name, day)
+    for key in series_keys - hit_series:
+        record_sent(db, job.user_id, contact_id, None, series[key], day)
     return closed
+
+
+#: 요청 줄 없이 나간 IR 자료로 만든 요청 줄의 비고(`record_sent`).
+SENT_WITHOUT_REQUEST = "요청 기록 없이 발송"
+
+#: `record_sent` 를 하는 계정(잡의 `user_id`) — 사용자 결정 12/02: "다른 사람은 제외하고
+#: 김정훈 기준으로". 다른 팀원 계정의 딜 진행 관리 · 업무 보고 수는 그대로 둔다.
+RECORD_SENT_USERS = frozenset({1})
+
+
+def record_sent(db: Session, user_id: int, contact_id: int, company_id: Optional[int],
+                company_name: str, day: str) -> Optional[IrRequest]:
+    """요청 줄 없이 보낸 IR 자료 → 전달 완료 요청 줄 하나. 겹치면 안 만든다.
+
+    요청일은 보낸 날이다 — 카톡으로 요청받은 날을 앱은 모른다. 같은 사람(투자사+이름 —
+    팀원 명단에 따로 있는 줄 포함) · 같은 기업(번호 또는 이름 — 닫기와 같은 맞춤)의 줄 중
+      · 그날 전달된 줄이 있으면(다시 보냄 · 메일과 카톡 둘 다)
+      · 그날까지 받은 **요청받음** 줄이 다른 줄(팀원 명단)에 열려 있으면 — 겹친 줄을
+        만들지 않고 그 팀원 화면에 '요청 받음' 으로 남은 줄을 사람이 고친다
+    그대로 둔다.
+    """
+    from .ir_no_meeting import _person      # 그 모듈이 이 모듈을 읽는다 — 순환을 피한다
+
+    contact = db.get(VcContact, contact_id)
+    ids = [contact_id]
+    if contact is not None and _person(contact)[0] != "#":
+        me = _person(contact)
+        bare = re.sub(r"\s+", "", contact.name or "")
+        ids = list({contact_id} | {c.id for c in db.execute(
+            select(VcContact).where(func.replace(VcContact.name, " ", "") == bare)
+        ).scalars().all() if _person(c) == me})
+    key = _key(company_name)
+    for row in db.execute(select(IrRequest).where(IrRequest.contact_id.in_(ids))).scalars().all():
+        if not ((company_id and row.company_id == company_id) or _key(row.company_name) == key):
+            continue
+        if row.status in SENT_STATUSES and (row.delivered_at or "")[:10] == day:
+            return None
+        if row.status == "open" and (row.requested_at or "")[:10] <= day:
+            return None
+    row = IrRequest(user_id=user_id, contact_id=contact_id, company_id=company_id,
+                    company_name=company_name, requested_at=day, status="open",
+                    note=SENT_WITHOUT_REQUEST)
+    db.add(row)
+    deliver(db, row, date.fromisoformat(day))
+    return row
 
 
 # 결과를 물어볼 필요가 없는 결말. **거절당한 곳에 "그 뒤 어떻게 되셨나요" 를

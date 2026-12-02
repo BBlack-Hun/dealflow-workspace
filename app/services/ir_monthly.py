@@ -35,12 +35,13 @@ import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from .. import clock
 from ..models import ContactActivity, IrCompany, IrRequest, SeriesACompany, VcContact
 from . import ir_mask
+from .pipeline import SENT_WITHOUT_REQUEST
 from .sheet_import import normalize_company_name
 
 # 이 문서를 받는 기업. **관계가 맺어진 곳만**이다 — 계약검토중·계약진행중·미계약
@@ -333,7 +334,11 @@ def monthly_requests(db: Session, month: str,
     rows = db.execute(
         select(IrRequest, VcContact)
         .outerjoin(VcContact, IrRequest.contact_id == VcContact.id)
-        .where(req_month <= month if cumulative else req_month == month)
+        .where(req_month <= month if cumulative else req_month == month,
+               # 요청 줄 없이 보낸 IR 로 만든 줄(`pipeline.SENT_WITHOUT_REQUEST`)은 대표에게
+               # "이 투자사가 IR 을 요청했다" 로 나가는 글이라 뺀다 — 청하지 않았는데 먼저
+               # 보낸 것도 섞일 수 있다(12/02, 넣을지는 사용자 결정 대기).
+               or_(IrRequest.note.is_(None), IrRequest.note != SENT_WITHOUT_REQUEST))
     ).all()
     for req, contact in rows:
         # 외래키가 있으면 그것이 답이다 — 이름으로 다시 맞추지 않는다.

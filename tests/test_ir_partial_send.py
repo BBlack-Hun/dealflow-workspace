@@ -172,3 +172,21 @@ def test_the_screen_warns_once_for_a_company_without_a_file(stage):
     assert html.count("⚠ 자료 파일명이 없는 기업") == 1, "같은 경고가 묶음마다 되풀이된다"
     assert "자료 파일명이 없는 기업 1곳: 샘플페이" in html
     assert html.count("샘플페이 · 파일명 없음") == 2, "묶음 안 딱지에 표시가 없다"
+
+
+def test_without_requests_only_the_sent_company_gets_a_delivered_row(stage):
+    """요청 줄 없이 보낸 자료(12/02 `pipeline.record_sent`) — 실제 발송기 결과 길로.
+    파일이 있어 나간 기업만 전달 줄이 생기고, 추후 안내로 남은 기업은 안 생긴다."""
+    from app.models import IrRequest
+    from app.services import pipeline
+
+    db = stage["db"]
+    db.query(IrRequest).delete()
+    db.commit()
+    _turn_on(stage)
+    r = _send(stage, [stage["agri"].id, stage["bare"].id])
+    assert r.status_code == 200, r.text
+    _deliver(stage)
+    db.expire_all()
+    assert [(x.company_name, x.status, x.note) for x in db.query(IrRequest)] == [
+        ("샘플애그", "delivered", pipeline.SENT_WITHOUT_REQUEST)]

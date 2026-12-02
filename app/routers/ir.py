@@ -101,9 +101,9 @@ def ir_page(request: Request, db: Session = Depends(get_db),
     #   ② 지난 줄이 20보다 많으면 **그만큼 늘린다.** 재촉할 것은 한 줄도
     #      안 자른다.
     #
-    # 전부 그리지 않는 이유: 전달 기록은 계속 쌓이기만 하는 표라 몇백 줄이
-    # 되면 화면이 느려지고, 무엇보다 끝난 옛 줄이 눈을 가린다. 잘라도 되는
-    # 것은 **이미 말이 붙은 줄**뿐이다.
+    # 나머지 줄은 그려 두되 숨기고 [더 보기] 로 편다(12/02 — 제목은 N건인데 볼 길이
+    # 없었다). 끝난 옛 줄이 눈을 가리지 않게 처음엔 접어 둔다. shortcut: 한 줄이
+    # 2KB 남짓이라 몇백 줄이면 쪽이 무거워진다 — 그때는 `?all=1` 일 때만 그린다.
     done = [r for r in requests if r["status"] != "open"]
     done.sort(key=lambda r: 0 if r["meeting_ask_overdue"] else 1)
 
