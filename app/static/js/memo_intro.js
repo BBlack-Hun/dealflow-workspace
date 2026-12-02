@@ -50,6 +50,12 @@
                " · 앞날 " + p.future.length);
     if (p.no_date.length) lines = lines.concat(["  날짜 없음:"], list(p.no_date, where));
     if (p.no_company.length) lines = lines.concat(["  기업 없음:"], list(p.no_company, where));
+    var adopt = p.adopt || [], unknown = p.adopt_unknown || [];
+    lines.push("· 딜 진행 관리 IR 전달 기록으로 만들 것 " + adopt.length + "건" +
+               (unknown.length ? " (IR 목록에서 이름을 못 찾아 건너뜀 " + unknown.length + "건)" : ""));
+    if (unknown.length) lines = lines.concat(list(unknown, function (e) {
+      return (e.name || "(이름 없음)") + " · " + e.month + " · " + e.company;
+    }));
     lines.push("· 거둘 줄(메모에서 지워진 회차) " + p.retract.length + "줄");
     lines = lines.concat(list(p.retract, function (r) {
       return (r.name || "(이름 없음)") + " · " + (r.kind === "ir_request" ? "IR 요청 · " : "") +
@@ -69,7 +75,7 @@
         return;
       }
       var p = res.d.plan;
-      if (!p.add.length && !p.retract.length) {
+      if (!p.add.length && !p.retract.length && !(p.adopt || []).length) {
         alert(planText(p) + "\n\n반영할 것이 없습니다.");
         reset();
         return;
