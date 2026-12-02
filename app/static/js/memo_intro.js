@@ -56,6 +56,14 @@
     if (unknown.length) lines = lines.concat(list(unknown, function (e) {
       return (e.name || "(이름 없음)") + " · " + e.month + " · " + e.company;
     }));
+    var waiting = p.adopt_open || [];
+    if (waiting.length) {
+      lines.push("· 앱에 '요청받음' 줄이 있어 건너뜀 " + waiting.length +
+                 "건 — 딜 진행 관리에서 [전달]로 닫아 주세요");
+      lines = lines.concat(list(waiting, function (e) {
+        return (e.name || "(이름 없음)") + " · " + e.month + " · " + e.company;
+      }));
+    }
     lines.push("· 거둘 줄(메모에서 지워진 회차) " + p.retract.length + "줄");
     lines = lines.concat(list(p.retract, function (r) {
       return (r.name || "(이름 없음)") + " · " + (r.kind === "ir_request" ? "IR 요청 · " : "") +

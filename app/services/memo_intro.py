@@ -53,6 +53,16 @@ IR 자료 전달(`ir_delivery`) 줄은 만들지 않는다 — 업무 보고는 
     뒤에는 명단 쪽이 저절로 빠져 업무 보고 전달 수는 그대로다
   * IR 기업 현황에서 찾은 기업만 — 못 찾은 이름은 명단 기록으로 남는다(`adopt_unknown`).
     오타 이름으로 옮겨 두면 메모를 고친 뒤 고친 이름이 또 옮겨져 두 번 센다.
+  * **이 탭의 IR 칸에서 온 것만**(`column_id`) — 다른 탭 칸까지 읽으면 그 탭 담당의 줄이
+    섞여 권한 확인(`_owned`)에 걸려 단추 전체가 막히거나 남의 담당으로 요청이 생긴다.
+  * 날짜를 적은 회차만 — 활동 이력도 날짜 없는 회차는 건너뛴다(지어낸 1일을 안 쓴다).
+  * 같은 사람 · 기업의 **요청받음(open)** 줄이 앱에 있으면 건너뛴다(`adopt_open`) — 새로
+    만들면 같은 건이 두 줄이 된다. 그 줄은 딜 진행 관리에서 [전달] 로 닫는다.
+  * 한 판 안에서 같은 사람 · 기업 · 달은 한 번(비슷한 이름 둘이 같은 기업으로 찾아진다).
+
+옮긴 줄(`ADOPT_NOTE`)은 A2 미팅 요청 자동화의 기준일로 쓰지 않는다
+(`automations/meeting_request.anchors`) — 손으로 보내는 탭이라 앱이 또 청하면 같은 말이
+두 번 나간다. 딜 진행 관리 · 업무 보고의 `미팅 요청 안 보냄` 표시는 그대로 선다.
 
 리마인드는 세우지 않는다(딜소개 줄과 같다). 월간 스타트업 발송은 같은 심사역 × 기업을
 한 줄로 치므로(`ir_monthly.monthly_requests`) 활동 이력 줄과 겹쳐도 한 번이다.
@@ -67,8 +77,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import clock
-from ..models import (SOURCE_MANUAL, ContactActivity, IrCompany, SeriesACompany, VcContact,
-                      including_undone)
+from ..models import (SOURCE_MANUAL, ContactActivity, IrCompany, IrRequest, SeriesACompany,
+                      VcContact, including_undone)
 from . import (company_names, contact_columns, manual_send, memo_delivered,
                monthly_columns, sheet_import, sheet_owner)
 from .ir_monthly import _Index
@@ -252,28 +262,36 @@ def plan(db: Session, sheet: str, today: Optional[date] = None) -> dict:
         (out["undone"] if gone is not None else out["add"]).append(item)
 
     out["retract"] = retract
-    out["adopt"], out["adopt_unknown"] = _adoptable(db, people, today)
+    ir_cols = {c.id for c in memo_delivered.target_columns(
+        contact_columns.month_columns(db, sheet, create=False))}
+    out["adopt"], out["adopt_unknown"], out["adopt_open"] = _adoptable(db, people, ir_cols, today)
     out["contact_ids"] = sorted(touched | {row.contact_id for row in retract}
                                 | {e["contact_id"] for e in out["adopt"]})
     return out
 
 
-def _adoptable(db: Session, people, today: date) -> tuple:
-    """앱 IR 요청(전달 완료)으로 옮길 명단 기록 — `(옮길 것, IR 목록에서 못 찾은 것)`.
+def _adoptable(db: Session, people, ir_cols, today: date) -> tuple:
+    """앱 IR 요청(전달 완료)으로 옮길 명단 기록 —
+    `(옮길 것, IR 목록에서 못 찾은 것, 앱에 요청받음 줄이 있어 건너뛴 것)`.
 
-    shortcut: 메모에서 `전달` 을 지워도 옮긴 앱 요청은 안 거둔다([앱 기록으로] 와 같다) —
-    딜 진행 관리에서 지운다. 잦아지면 `ADOPT_NOTE` 줄을 거두는 판을 더한다.
+    shortcut: 메모에서 `전달` 을 지우거나 날짜 · 기업을 고쳐도 옮긴 앱 요청은 안 거둔다
+    ([앱 기록으로] 와 같다) — 고친 회차는 다시 옮겨질 수 있어 딜 진행 관리에서 지운다.
+    밤 배치로 돌리게 되면 `ADOPT_NOTE` 줄에 칸 · 회차를 남겨 거두는 판을 더한다.
     """
     by_id = {p.id: p for p in people}
     rows = [e for e in memo_delivered.entries(db, today)
-            if e["contact_id"] in by_id and e["company"]
-            and START <= (e["date"] or f"{e['month']}-01") <= today.isoformat()]
+            if e["contact_id"] in by_id and e["column_id"] in ir_cols
+            and e["company"] and e["date"] and START <= e["date"] <= today.isoformat()]
     if not rows:
-        return [], []
+        return [], [], []
     app = memo_delivered.app_delivered(db)
     index = _Index(db.execute(select(IrCompany)).scalars().all(),
                    db.execute(select(SeriesACompany.name)).scalars())
-    adopt, unknown = [], []
+    open_reqs: dict = {}
+    for r in db.execute(select(IrRequest).where(
+            IrRequest.contact_id.in_(list(by_id)), IrRequest.status == "open")).scalars():
+        open_reqs.setdefault(r.contact_id, []).append(memo_delivered._key(r.company_name))
+    adopt, unknown, waiting, seen = [], [], [], set()
     for e in rows:
         if memo_delivered.overlaps(e, app):
             continue
@@ -281,8 +299,15 @@ def _adoptable(db: Session, people, today: date) -> tuple:
         # 담당은 명단 주인 — 주인 표가 없는 탭이면 그 줄의 담당자(빈 담당으로 넣지 않는다).
         item = {**e, "owner": e["owner"] or person.user_id,
                 "company_id": index.find(e["company"])[0], "name": person.name or ""}
-        (adopt if item["company_id"] else unknown).append(item)
-    return adopt, unknown
+        key = memo_delivered._key(e["company"])
+        if any(memo_delivered._same_company(key, k) for k in open_reqs.get(e["contact_id"], [])):
+            waiting.append(item)
+        elif not item["company_id"]:
+            unknown.append(item)
+        elif (e["contact_id"], item["company_id"], e["month"]) not in seen:
+            seen.add((e["contact_id"], item["company_id"], e["month"]))
+            adopt.append(item)
+    return adopt, unknown, waiting
 
 
 def _content(kind: str, count: int) -> str:

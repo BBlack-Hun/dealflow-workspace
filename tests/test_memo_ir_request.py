@@ -393,3 +393,132 @@ def test_an_app_request_already_there_is_not_adopted_again(db, tab, users):
     _memo(db, tab, tab["가담당"], {IR: "10/8 샘플가 전달"})
     p = _run(db)
     assert p["adopt"] == [] and len(_requests(db)) == 1
+
+
+# ── 8. 리뷰에서 잡은 경우(12/02) — 다른 탭 · 요청받음 줄 · 날짜 없음 · 같은 기업 · A2 ──
+
+TAB_B = "투자사 IR 다른 탭"
+
+
+def _other_tab(db, owner_id, labels=(IR,)):
+    from app.models import ContactColumn, SheetOwner
+    from app.services import contact_columns as cc
+
+    db.add(SheetOwner(label=TAB_B, user_id=owner_id, layout=cc.INVESTOR_MONTHLY))
+    cols = {}
+    for pos, label in enumerate(labels):
+        cols[label] = ContactColumn(sheet=TAB_B, label=label, position=pos, is_hidden=0)
+        db.add(cols[label])
+    db.flush()
+    return cols
+
+
+def _note(db, person, values):
+    from app.services import contact_columns as cc
+
+    person.notes = json.dumps({cc.note_key(c.id): v for c, v in values.items()},
+                              ensure_ascii=False)
+    db.commit()
+
+
+def test_other_tabs_ir_column_is_not_read(client, db, tab, users, monkeypatch):
+    """두 탭에 걸친 사람 — 다른 탭 IR 칸의 메모는 그 탭 단추가 옮긴다.
+
+    읽으면 ① 남의 담당 줄이 권한 확인에 걸려 이 탭 단추가 통째로 404,
+    ② 내 담당이어도 다른 탭 주인 이름으로 요청이 생긴다.
+    """
+    from app.models import IrCompany, VcContact
+
+    monkeypatch.setattr("app.clock.today", lambda: TODAY)
+    cols_b = _other_tab(db, users["u2"].id)
+    db.add(IrCompany(name="샘플가"))
+    theirs = VcContact(user_id=users["u2"].id, name="다담당", firm="다벤처스",
+                       source_sheet=f"{SHEET},{TAB_B}")
+    mine = VcContact(user_id=users["u1"].id, name="라담당", firm="라벤처스",
+                     source_sheet=f"{SHEET},{TAB_B}")
+    db.add_all([theirs, mine])
+    db.flush()
+    _note(db, theirs, {cols_b[IR]: "10/8 샘플가 전달"})
+    _note(db, mine, {cols_b[IR]: "10/9 샘플가 전달"})
+    _memo(db, tab, tab["가담당"], {INTRO: "10/7 샘플나"})
+
+    client.post("/login", data={"phone": "01000000001", "password": DEMO_PASSWORD})
+    got = client.post("/api/contacts/memo-intro", json={"sheet": SHEET, "confirm": True})
+    assert got.status_code == 200, got.text
+    assert got.json()["plan"]["adopt"] == [] and got.json()["adopted"] == 0
+    assert _requests(db) == []
+
+
+def test_an_open_app_request_is_left_for_the_deal_screen(db, tab, users):
+    """앱에 요청받음 줄이 있으면 새 줄을 안 만든다 — 같은 건이 두 줄이 된다."""
+    from app.models import IrCompany, IrRequest
+    from app.services import report
+
+    db.add(IrCompany(name="샘플가"))
+    db.add(IrRequest(user_id=users["u1"].id, contact_id=tab["가담당"].id,
+                     company_name="샘플가", requested_at="2026-10-02", status="open"))
+    db.commit()
+    _memo(db, tab, tab["가담당"], {IR: "10/8 샘플가 전달"})
+
+    p = _run(db)
+    assert p["adopt"] == []
+    assert [e["company"] for e in p["adopt_open"]] == ["샘플가"]
+    assert [r.status for r in _requests(db)] == ["open"]
+    assert report.monthly(db, 2026, 10, users["u1"], TODAY)["ir_requested"] == 1
+
+
+def test_a_round_without_a_date_is_not_adopted(db, tab):
+    """활동 이력도 날짜 없는 회차는 건너뛴다 — 지어낸 1일로 요청을 만들지 않는다."""
+    from app.models import IrCompany
+
+    db.add(IrCompany(name="샘플가"))
+    db.commit()
+    _memo(db, tab, tab["가담당"], {IR: "샘플가 전달"})
+    p = _run(db)
+    assert [i["raw"] for i in p["no_date"]] == ["샘플가 전달"]
+    assert p["adopt"] == [] and _requests(db) == []
+
+
+def test_two_spellings_of_one_company_make_one_request(db, tab):
+    from app.models import IrCompany
+
+    db.add(IrCompany(name="샘플가"))
+    db.commit()
+    _memo(db, tab, tab["가담당"], {IR: "10/8 샘플가 전달\n10/9 샘플가랩 전달"})
+    _run(db)
+    assert [r.company_name for r in _requests(db)] == ["샘플가"]
+
+
+def test_a_tab_without_an_owner_row_uses_the_contacts_owner(db, users):
+    """주인 표가 없는 탭 — 빈 담당(NOT NULL)으로 넣다 죽지 않고 그 줄의 담당자로."""
+    from app.models import ContactColumn, IrCompany, VcContact
+
+    col = ContactColumn(sheet=TAB_B, label=IR, position=0, is_hidden=0)
+    db.add_all([col, IrCompany(name="샘플가")])
+    person = VcContact(user_id=users["u2"].id, name="마담당", firm="마벤처스",
+                       source_sheet=TAB_B)
+    db.add(person)
+    db.flush()
+    _note(db, person, {col: "10/8 샘플가 전달"})
+
+    memo_intro.apply(db, memo_intro.plan(db, TAB_B, today=TODAY))
+    db.commit()
+    assert [(r.user_id, r.company_name) for r in _requests(db)] == [(users["u2"].id, "샘플가")]
+
+
+def test_adopted_rows_do_not_start_the_meeting_request_automation(db, tab, users):
+    """손으로 보내는 탭 — 옮긴 줄로 A2 가 미팅 요청 카톡을 또 잡으면 안 된다."""
+    from app.models import IrCompany, IrRequest
+    from app.services.automations import meeting_request
+
+    db.add(IrCompany(name="샘플가"))
+    db.add(IrRequest(user_id=users["u1"].id, contact_id=tab["나담당"].id,
+                     company_name="샘플나", requested_at="2026-10-05",
+                     status="delivered", delivered_at="2026-10-06"))
+    db.commit()
+    _memo(db, tab, tab["가담당"], {IR: "10/8 샘플가 전달"})
+    _run(db)
+    assert len(_requests(db)) == 2
+
+    got = meeting_request.anchors(db, "2026-10-01")
+    assert got == {tab["나담당"].id: "2026-10-06"}     # 앱에서 전달한 줄만 기준일

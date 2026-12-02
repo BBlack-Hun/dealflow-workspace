@@ -37,13 +37,13 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Dict, List, Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ... import clock
 from ...models import (Automation, AutomationSend, ContactActivity, IrRequest,
                        Meeting, SendItem, SendJob, User, VcContact)
-from .. import automation, cadence, pipeline, sender_rooms, sheet_owner
+from .. import automation, cadence, memo_delivered, pipeline, sender_rooms, sheet_owner
 from .. import automation_runner as runner
 from .. import message_composer as mc
 
@@ -101,7 +101,10 @@ def anchors(db: Session, since: str) -> Dict[int, str]:
 
     for contact_id, when in db.execute(
         select(IrRequest.contact_id, func.max(IrRequest.delivered_at))
-        .where(IrRequest.status == "delivered", IrRequest.delivered_at.isnot(None))
+        .where(IrRequest.status == "delivered", IrRequest.delivered_at.isnot(None),
+               # 명단 기록에서 옮긴 줄(`memo_delivered.ADOPT_NOTE`)은 손으로 보내는 탭의
+               # 것이다 — 앱이 미팅 요청을 또 보내면 같은 말이 두 번 나간다.
+               or_(IrRequest.note.is_(None), IrRequest.note != memo_delivered.ADOPT_NOTE))
         .group_by(IrRequest.contact_id)
     ).all():
         note(contact_id, when)
