@@ -460,11 +460,7 @@ def adopt_memo(contact_id: int = Form(...), month: str = Form(""), company: str 
     if not memo_delivered.overlaps(entry, memo_delivered.app_delivered(db)):
         index = _Index(db.execute(select(IrCompany)).scalars().all(),
                        db.execute(select(SeriesACompany.name)).scalars())
-        day = entry["date"] or f"{month}-01"
-        db.add(IrRequest(user_id=entry["owner"] or user.id, contact_id=contact_id,
-                         company_id=index.find(company)[0], company_name=company,
-                         requested_at=day, status="delivered", delivered_at=day,
-                         note="명단 기록에서 옮김"))
+        db.add(memo_delivered.to_request(entry, index.find(company)[0], user.id))
         db.commit()
     return _back_to_no_meeting(back)
 

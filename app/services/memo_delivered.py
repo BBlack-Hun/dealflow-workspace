@@ -189,6 +189,23 @@ def overlaps(row: dict, app: Dict[tuple, List[str]]) -> bool:
                for k in app.get((row["person"], row["month"]), []))
 
 
+#: 명단 기록을 앱 요청으로 옮긴 줄의 비고 — [앱 기록으로] · 메모 단추가 같이 쓴다.
+ADOPT_NOTE = "명단 기록에서 옮김"
+
+
+def to_request(entry: dict, company_id: Optional[int], user_id: Optional[int]) -> IrRequest:
+    """명단 기록 한 건 → 앱 요청(전달 완료) 한 줄. 넣기는 부르는 쪽이 한다.
+
+    기업명은 **명단에 적힌 글자 그대로** 둔다 — `overlaps` 가 같은 글자로 겹침을 잡아야
+    명단 쪽이 빠지고 업무 보고 전달 수가 그대로다(옮겨도 두 번 안 센다).
+    """
+    day = entry["date"] or f"{entry['month']}-01"
+    return IrRequest(user_id=entry["owner"] or user_id, contact_id=entry["contact_id"],
+                     company_id=company_id, company_name=entry["company"],
+                     requested_at=day, status="delivered", delivered_at=day,
+                     note=ADOPT_NOTE)
+
+
 def month_count(db: Session, year: int, month: int, user_id: Optional[int],
                 today: date, rows: Optional[List[dict]] = None,
                 app: Optional[Dict[tuple, List[str]]] = None) -> dict:

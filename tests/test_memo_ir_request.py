@@ -11,6 +11,7 @@
   4. 메모에서 지우면 그 IR 줄만 거두고 딜소개 줄은 그대로
   5. 칸 고르기 · 단추 — IR 칸만 있는 탭에도 선다 · 안내전화 칸은 안 읽음
   6. 목록 · 되돌리기 화면의 이름 · 다른 화면(미팅 없음 · 업무 보고 전달 수 · 단계)
+  7. `전달` 기업은 앱 IR 요청(전달 완료)으로도 — 딜 진행 관리 · 업무 보고 `IR 요청` 수
 
 이름 · 회사는 전부 지어낸 것이다(공개 저장소).
 """
@@ -284,6 +285,9 @@ def test_api_preview_then_confirm(client, db, tab, monkeypatch):
 
     got = client.post("/api/contacts/memo-intro", json={"sheet": SHEET, "confirm": True})
     assert got.status_code == 200 and got.json()["added"] == 2
+    # 샘플나는 IR 기업 현황에 없어 앱 요청으로는 안 옮긴다(명단 기록으로 남는다).
+    assert got.json()["adopted"] == 0
+    assert [e["company"] for e in plan["adopt_unknown"]] == ["샘플나"]
     db.expire_all()
     assert sorted(a.kind for a in _acts(db)) == ["deal_intro", "ir_request"]
 
@@ -293,7 +297,7 @@ def test_api_preview_then_confirm(client, db, tab, monkeypatch):
 def test_other_screens_do_not_count_the_memo_twice(db, tab, users):
     """같은 칸을 이미 읽는 화면 — 미팅 없음 목록 · 업무 보고 `IR 자료 전달함` · 진행 단계."""
     from app.models import IrCompany
-    from app.services import deal_stage, ir_no_meeting, memo_delivered
+    from app.services import deal_stage, ir_no_meeting, memo_delivered, report
 
     db.add(IrCompany(name="샘플가"))
     db.commit()
@@ -301,12 +305,91 @@ def test_other_screens_do_not_count_the_memo_twice(db, tab, users):
     _memo(db, tab, person, {IR: "10/7 샘플가 전달"})
 
     before_rows, _ = ir_no_meeting.rows(db, None, TODAY)
-    before_sent = memo_delivered.month_count(db, 2026, 10, None, TODAY)
+    before_sent = report.monthly(db, 2026, 10, None, TODAY)["ir_delivered"]
     before_stage = deal_stage.of_many(db, [person.id], today=TODAY)
     _run(db)
     after_rows, _ = ir_no_meeting.rows(db, None, TODAY)
 
-    strip = lambda rs: [(r["company"], r["count"], r["src_label"]) for r in rs]
-    assert strip(after_rows) == strip(before_rows) == [("샘플가", 1, "명단 기록")]
-    assert memo_delivered.month_count(db, 2026, 10, None, TODAY) == before_sent
+    # 앱 요청으로 옮겨져 같은 줄이 `앱` 으로 선다 — 두 줄이 되지 않는다.
+    strip = lambda rs: [(r["company"], r["count"]) for r in rs]
+    assert strip(after_rows) == strip(before_rows) == [("샘플가", 1)]
+    assert [r["src_label"] for r in before_rows] == ["명단 기록"]
+    assert [r["src_label"] for r in after_rows] == ["앱"]
+    # 업무 보고 전달 수는 그대로(명단 1 → 앱 1) · 단계도 그대로.
+    assert before_sent == 1
+    assert report.monthly(db, 2026, 10, None, TODAY)["ir_delivered"] == before_sent
+    assert memo_delivered.month_count(db, 2026, 10, None, TODAY)["count"] == 0
     assert deal_stage.of_many(db, [person.id], today=TODAY) == before_stage
+
+
+# ── 7. `전달` 기업 → 앱 IR 요청(전달 완료) ──────────────────────────────────
+
+def _requests(db):
+    from app.models import IrRequest
+
+    return db.query(IrRequest).order_by(IrRequest.id).all()
+
+
+def test_delivered_companies_also_become_app_ir_requests(db, tab, users):
+    """딜 진행 관리 · 업무 보고 `IR 요청` 은 앱 요청만 읽는다 — 그 줄도 만든다(12/02)."""
+    from app.models import IrCompany
+    from app.services import pipeline, report
+
+    db.add_all([IrCompany(name="샘플가"), IrCompany(name="샘플다")])
+    db.commit()
+    _memo(db, tab, tab["가담당"], {IR: (
+        "10/8 샘플가 전달, 샘플나 요청\n"
+        "10/14 [요청] 샘플다, 샘플라 → [전달]")})
+    before = report.monthly(db, 2026, 10, users["u1"], TODAY)
+    assert (before["ir_requested"], before["ir_delivered"]) == (0, 3)
+
+    p = _run(db)
+    assert [(e["company"], e["date"]) for e in p["adopt"]] == [
+        ("샘플가", "2026-10-08"), ("샘플다", "2026-10-14")]
+    # 샘플라는 IR 기업 현황에 없다 — 옮기지 않고 명단 기록으로 남긴다.
+    assert [e["company"] for e in p["adopt_unknown"]] == ["샘플라"]
+    ids = {c.name: c.id for c in db.query(IrCompany).all()}
+    assert [(r.user_id, r.contact_id, r.company_id, r.company_name, r.requested_at,
+             r.status, r.delivered_at, r.note) for r in _requests(db)] == [
+        (users["u1"].id, tab["가담당"].id, ids["샘플가"], "샘플가", "2026-10-08",
+         "delivered", "2026-10-08", "명단 기록에서 옮김"),
+        (users["u1"].id, tab["가담당"].id, ids["샘플다"], "샘플다", "2026-10-14",
+         "delivered", "2026-10-14", "명단 기록에서 옮김")]
+
+    # 딜 진행 관리 IR 전달기업에 선다.
+    rows = pipeline.request_rows(db, users["u1"], TODAY)
+    assert sorted((r["company_name"], r["status"]) for r in rows) == [
+        ("샘플가", "delivered"), ("샘플다", "delivered")]
+    # 업무 보고: IR 요청 2 · 전달 수는 그대로 3(앱 2 + 명단 1).
+    after = report.monthly(db, 2026, 10, users["u1"], TODAY)
+    assert (after["ir_requested"], after["ir_delivered"]) == (2, 3)
+    assert after["ir_delivered_memo"] == 1
+
+    # 몇 번 눌러도 한 번 — 앱 기록과 겹치는 것은 다시 안 옮긴다.
+    again = _run(db)
+    assert again["adopt"] == [] and len(_requests(db)) == 2
+
+
+def test_only_rounds_from_the_start_up_to_today_are_adopted(db, tab):
+    from app.models import IrCompany
+
+    db.add_all([IrCompany(name=n) for n in ("샘플가", "샘플나", "샘플다")])
+    db.commit()
+    # 시작 달 이전 · 앞날 · 기업 없는 회차는 옮기지 않는다(활동 이력과 같은 범위).
+    _memo(db, tab, tab["가담당"], {IR: "9/30 샘플가 전달\n10/25 샘플나 전달\n10/11 전달"})
+    p = _run(db)
+    assert p["adopt"] == [] and _requests(db) == []
+
+
+def test_an_app_request_already_there_is_not_adopted_again(db, tab, users):
+    """[앱 기록으로] 로 이미 옮겼거나 앱에서 전달한 건은 그대로 둔다."""
+    from app.models import IrCompany, IrRequest
+
+    db.add(IrCompany(name="샘플가"))
+    db.add(IrRequest(user_id=users["u1"].id, contact_id=tab["가담당"].id,
+                     company_name="샘플가", requested_at="2026-10-02",
+                     status="delivered", delivered_at="2026-10-08"))
+    db.commit()
+    _memo(db, tab, tab["가담당"], {IR: "10/8 샘플가 전달"})
+    p = _run(db)
+    assert p["adopt"] == [] and len(_requests(db)) == 1

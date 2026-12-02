@@ -40,6 +40,22 @@ IR 을 요청했다" 는 거짓 글이 나간다.
 
 IR 자료 전달(`ir_delivery`) 줄은 만들지 않는다 — 업무 보고는 보고를 열 때 같은
 칸을 읽어 이미 센다(`memo_delivered.month_count`).
+
+## `전달` 기업은 앱 IR 요청(전달 완료)으로도 옮긴다 (2026-12-02)
+
+활동 이력 줄만으로는 **딜 진행 관리**(IR 자료 요청 · IR 전달기업 · 미팅 요청 확인)와
+업무 보고 `IR 요청` 수에 안 잡혔다 — 둘 다 앱 요청(`IrRequest`)만 읽는다. 그래서 같은
+칸의 `전달` 기업을 `IR 요청 후 미팅 없음` 의 [앱 기록으로] 와 **같은 줄**
+(`memo_delivered.to_request`)로도 만든다(`adopt`). 판정도 그 단추와 같다 —
+
+  * 읽기: `memo_delivered.entries`(업무 보고 전달 수 · 미팅 없음 목록이 읽는 그 줄)
+  * 이미 있나: `memo_delivered.overlaps`(같은 사람 · 달 · 기업의 앱 전달 기록) — 옮긴
+    뒤에는 명단 쪽이 저절로 빠져 업무 보고 전달 수는 그대로다
+  * IR 기업 현황에서 찾은 기업만 — 못 찾은 이름은 명단 기록으로 남는다(`adopt_unknown`).
+    오타 이름으로 옮겨 두면 메모를 고친 뒤 고친 이름이 또 옮겨져 두 번 센다.
+
+리마인드는 세우지 않는다(딜소개 줄과 같다). 월간 스타트업 발송은 같은 심사역 × 기업을
+한 줄로 치므로(`ir_monthly.monthly_requests`) 활동 이력 줄과 겹쳐도 한 번이다.
 """
 from __future__ import annotations
 
@@ -51,9 +67,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import clock
-from ..models import SOURCE_MANUAL, ContactActivity, VcContact, including_undone
+from ..models import (SOURCE_MANUAL, ContactActivity, IrCompany, SeriesACompany, VcContact,
+                      including_undone)
 from . import (company_names, contact_columns, manual_send, memo_delivered,
                monthly_columns, sheet_import, sheet_owner)
+from .ir_monthly import _Index
 
 #: 이 날 이전 회차는 건너뛴다 — 3~9월 소급은 하지 않기로 했다(#52).
 START = "2026-10-01"
@@ -234,8 +252,36 @@ def plan(db: Session, sheet: str, today: Optional[date] = None) -> dict:
         (out["undone"] if gone is not None else out["add"]).append(item)
 
     out["retract"] = retract
-    out["contact_ids"] = sorted(touched | {row.contact_id for row in retract})
+    out["adopt"], out["adopt_unknown"] = _adoptable(db, people, today)
+    out["contact_ids"] = sorted(touched | {row.contact_id for row in retract}
+                                | {e["contact_id"] for e in out["adopt"]})
     return out
+
+
+def _adoptable(db: Session, people, today: date) -> tuple:
+    """앱 IR 요청(전달 완료)으로 옮길 명단 기록 — `(옮길 것, IR 목록에서 못 찾은 것)`.
+
+    shortcut: 메모에서 `전달` 을 지워도 옮긴 앱 요청은 안 거둔다([앱 기록으로] 와 같다) —
+    딜 진행 관리에서 지운다. 잦아지면 `ADOPT_NOTE` 줄을 거두는 판을 더한다.
+    """
+    ids = {p.id for p in people}
+    rows = [e for e in memo_delivered.entries(db, today)
+            if e["contact_id"] in ids and e["company"]
+            and START <= (e["date"] or f"{e['month']}-01") <= today.isoformat()]
+    if not rows:
+        return [], []
+    app = memo_delivered.app_delivered(db)
+    index = _Index(db.execute(select(IrCompany)).scalars().all(),
+                   db.execute(select(SeriesACompany.name)).scalars())
+    names = {p.id: p.name or "" for p in people}
+    adopt, unknown = [], []
+    for e in rows:
+        if memo_delivered.overlaps(e, app):
+            continue
+        item = {**e, "company_id": index.find(e["company"])[0],
+                "name": names.get(e["contact_id"], "")}
+        (adopt if item["company_id"] else unknown).append(item)
+    return adopt, unknown
 
 
 def _content(kind: str, count: int) -> str:
@@ -255,9 +301,15 @@ def apply(db: Session, p: dict) -> dict:
             company_count=item["count"], raw_text=item["raw"],
             batch_key=batch_key(item["column_id"], day)))
     undone = manual_send.undo(db, p["retract"])
+    adopt = p.get("adopt", [])
+    for e in adopt:
+        db.add(memo_delivered.to_request(e, e["company_id"], None))
     db.flush()
-    return {"added": len(p["add"]), "retracted": undone.rows,
-            "note": f"{len(p['add'])}줄 적음 · {undone.rows}줄 거둠"}
+    note = f"{len(p['add'])}줄 적음 · {undone.rows}줄 거둠"
+    if adopt:
+        note += f" · IR 전달 기록 {len(adopt)}건"
+    return {"added": len(p["add"]), "retracted": undone.rows, "adopted": len(adopt),
+            "note": note}
 
 
 def view(p: dict) -> dict:
