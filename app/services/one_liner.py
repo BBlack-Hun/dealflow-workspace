@@ -119,6 +119,12 @@ _UNIT = re.compile(r"[억만천원]")
 # (과제 214 — `_swap_revenue`). 운영 사본에서 매출이 든 토막 74개 중 58개가 이 모양이다.
 _REVENUE_ONLY = re.compile(
     r"^(?:(?:20)?\d{2}\s*년\s*)?(?:예상\s*)?매출(?:액)?(?:[\s\d.,~+\-()년월억만천백원약:]|기준|예상)*$")
+# 기업 한줄 소개에서 **회사 매출을 말하는 토막** — 토막(` | ` · `/` 로 가른 조각)이 매출로
+# 시작한다: `매출 13억` · `25년 매출 …` · `2026매출 2,5억` · `매출 11억 원 이상`. 문장 속에 섞인
+# 매출(`30억 원대 매출을 기반으로` · `반복매출 구조` · `…뉴발란스 매출 5배 성장 경력` ·
+# `매출채권`)은 회사 매출 숫자 토막이 아니라서 칸의 여러 해를 막지 않는다 — 막던 때는 그
+# 낱말 하나로 연도별 매출이 통째로 빠졌다(12/03 사용자 "23년~27년 매출 반영안됨", 운영 3곳).
+_REVENUE_LEAD = re.compile(r"^(?:(?:20)?\d{2}\s*년?\s*)?(?:예상\s*)?매출")
 # 예상 칸 값에 사람이 적어 둔 `(예상)` · `예상` — 연도 글자(`27년(예상)`)가 이미 말한다(과제 214).
 _FORECAST_NOTE = re.compile(r"\s*\(\s*예상\s*\)|\s*예상\s*")
 
@@ -270,6 +276,13 @@ def _revenue_written(company, revenue=None, before_214: bool = False) -> List[Tu
     return written
 
 
+def _says_revenue(text: str) -> bool:
+    """이 글에 **회사 매출을 말하는 토막**이 있나 — ` | ` · `/` 로 가른 조각 중 하나가 매출로
+    시작하면(`_REVENUE_LEAD`). 문장 속에 섞인 매출 낱말은 세지 않는다."""
+    return any(_REVENUE_LEAD.match(piece)
+               for part in text.split(" | ") for piece in re.split(r"\s*/\s*", part))
+
+
 def _swap_revenue(head: str, revenue: str) -> str:
     """기업 한줄 소개의 **매출만 적힌 토막** 자리에 칸의 여러 해 토막을 넣는다(과제 214).
 
@@ -278,14 +291,16 @@ def _swap_revenue(head: str, revenue: str) -> str:
     문구에 **한 해만** 실렸다 — "년매출액 딜소개문구에 모두 빠지지 않게"(과제 214). 운영에서
     연도별 매출이 두 해 이상인 자동 문구 중 32곳이 이것 때문에 한 해뿐이었다.
 
-    · 바꾸는 것은 **매출만 적힌 토막**뿐이다(`_REVENUE_ONLY`). `작년 매출 30억을 달성한 …` 처럼
-      문장에 섞인 매출은 떼어 내면 사람이 쓴 말이 잘린다 — 예전처럼 그대로 두고 칸도 안 붙인다.
+    · 바꾸는 것은 **매출만 적힌 토막**뿐이다(`_REVENUE_ONLY`). `매출 3억 흑자 전환` 처럼 매출
+      토막에 다른 말이 섞이면 떼어 내면 사람이 쓴 말이 잘린다 — 그대로 두고 칸도 안 붙인다.
+    · 매출로 시작하지 않는 문장 속 매출(`반복매출 구조`)은 매출 토막으로 세지 않는다
+      (`_says_revenue`) — 그 문장은 그대로 두고 매출 토막만 바꾼다.
     · 매출 토막이 둘이면 첫 자리에 하나만 선다(같은 말이 두 번 서지 않게).
     · 부르는 쪽이 **칸에 두 해 이상**일 때만 부른다. 연도 없는 `매출 13억` 을 다른 해 한 칸
       (`매출 9억`)으로 바꾸면 어느 해 매출인지 흐려진다.
     """
     parts = head.split(" | ")
-    hits = [i for i, p in enumerate(parts) if "매출" in p]
+    hits = [i for i, p in enumerate(parts) if _says_revenue(p)]
     if not hits or not all(_REVENUE_ONLY.match(parts[i]) for i in hits):
         return head
     parts[hits[0]] = revenue
@@ -345,7 +360,7 @@ def compose_one_liner(company, revenue=None, before_214: bool = False) -> str:
     # 이미 말한 내용. 사업분야에 통째로 적혀 온 줄과 겹치지 않게 한다.
     said = head
 
-    if revenue and "매출" not in said:
+    if revenue and not _says_revenue(said):   # 문장 속 매출 낱말만으로는 안 막는다(12/03)
         segments.append(revenue)
 
     funding = _eok_segment(getattr(company, "funding_total", None), "누적투자금액 {}")
