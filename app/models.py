@@ -12,7 +12,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from typing import Optional
 
-from sqlalchemy import (ForeignKey, Index, Integer, String, Text,
+from sqlalchemy import (ForeignKey, Index, Integer, LargeBinary, String, Text,
                         UniqueConstraint, event)
 from sqlalchemy.orm import (Mapped, Session as OrmSession, mapped_column,
                             relationship, validates, with_loader_criteria)
@@ -327,6 +327,25 @@ class VcContact(TimestampMixin, Base):
     # `반응 없음` 목록(딱지 · [반응 없는 담당자만] · 대시보드 수)에서만 빠진다 —
     # 다른 곳의 반응으로는 치지 않는다(`services/no_reaction` 머리말).
     no_reaction_cleared_at: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+
+
+class ContactCard(Base):
+    """투자사 명단 줄에 붙인 명함 이미지 — 줄마다 한 장.
+
+    `VcContact` 쪽에 relationship 을 달지 않는다. 명단을 그릴 때 이미지 바이트가
+    줄마다 읽히면 안 되기 때문이다 — 있는지만 볼 때는 `services/contact_card.card_ids`.
+    """
+
+    __tablename__ = "contact_cards"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    contact_id: Mapped[int] = mapped_column(
+        ForeignKey("vc_contacts.id"), unique=True, index=True)
+    mime: Mapped[str] = mapped_column(String)  # image/png | image/jpeg
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[str] = mapped_column(String, default=_now_iso)
+    created_by: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("users.id"), nullable=True)
 
 
 class ContactActivity(TimestampMixin, Base):
