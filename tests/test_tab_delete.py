@@ -255,7 +255,9 @@ def _history(db, rows, job_status="done", item_status="sent"):
 LINKED_TABLES = ("contact_activities", "send_items", "send_sequences",
                  "ir_requests", "meetings", "sender_rooms",
                  # 리마인드 뒤 `전화 필요` 표시 · 메모(10/17 회의 #37)
-                 "deal_followups")
+                 "deal_followups",
+                 # 줄에 붙인 명함 이미지
+                 "contact_cards")
 
 
 def test_가리키는_표를_빠짐없이_지운다():

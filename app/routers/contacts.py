@@ -11,12 +11,13 @@ RBAC: 조회·수정 모두 **자기 담당분**이다(``VcContact.user_id == �
 """
 from __future__ import annotations
 
+import logging
 from datetime import date, timedelta
 from typing import Dict, List, Optional, Tuple
 
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Form, HTTPException
+from fastapi import APIRouter, Depends, Form, HTTPException, Response
 from pydantic import BaseModel, field_validator
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
@@ -26,17 +27,19 @@ from ..clock import stamp_text
 from ..db import get_db
 from ..deps import (can_open, doer, get_current_user, may_manage_team_contacts,
                     no_send_as_member, require_admin)
-from ..models import (AutomationSend, ContactActivity, ContactColumn, DealFollowup,
+from ..models import (AutomationSend, ContactActivity, ContactCard, ContactColumn, DealFollowup,
                       IrCompany, IrRequest,
                       Meeting, SendItem, SendJob, SenderRoom, SendSequence,
                       SourcingContact, User, VcContact)
-from ..services import (company_sync, contact_columns, deal_stage, firm_type, investor_firms,
+from ..services import (company_sync, contact_card, contact_columns, deal_stage, firm_type, investor_firms,
                         ir_readonly, last_activity, manual_send, meeting_kind, memo_intro,
                         room_joined,
                         room_name, series_a_share, series_stage, sheet_import, sheet_owner,
-                        sourcing_msg, sourcing_sync, vc_room_search)
+                        secret_box, sourcing_msg, sourcing_sync, vc_room_search)
 from ..services.room_name import DEFAULT_SUFFIX, build_room_name
 from .sourcing import requested_sort
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/contacts", tags=["contacts"])
 
@@ -153,6 +156,8 @@ def contact_rows(db: Session, user: User, team_wide: bool = False,
     if not contacts:
         return []
     ids = [c.id for c in contacts]
+    # 명함이 붙은 줄 — 한 번에 구한다(이미지 바이트는 읽지 않는다).
+    card_have = contact_card.card_ids(db, ids)
 
     # 발송 이력(성공 건)에서 담당자별 마지막 딜소개 시각.
     sent_map: Dict[int, str] = {}
@@ -254,6 +259,7 @@ def contact_rows(db: Session, user: User, team_wide: bool = False,
             "phone": c.phone or "",
             "email": c.email or "",
             "name": c.name,
+            "has_card": c.id in card_have,
             "title": c.title or "",
             "firm": c.firm or "",
             "group_name": c.group_name or "",
@@ -1186,6 +1192,27 @@ def create_contact(
     return out
 
 
+@router.get("/{contact_id}/card")
+def get_contact_card(contact_id: int, db: Session = Depends(get_db),
+                     user: User = Depends(get_current_user)):
+    """줄에 붙은 명함 이미지. 권한은 한 줄 고치기와 같은 `_owned`(남의 줄은 404)."""
+    _owned(db, contact_id, user)
+    card = contact_card.get_card(db, contact_id)
+    if card is None or card.mime not in ("image/png", "image/jpeg"):
+        raise HTTPException(status_code=404, detail="명함이 없습니다")
+    try:
+        plain = secret_box.open_bytes(card.data)
+    except (secret_box.CannotOpen, secret_box.NoSecret):
+        # 원본 · 열쇠는 남기지 않는다 — 줄 번호만.
+        log.warning("명함을 풀 수 없음 contact_id=%s", contact_id)
+        raise HTTPException(status_code=404, detail="명함이 없습니다") from None
+    # 캐시는 `main._no_store` 가 모든 응답에 no-store 로 막는다(로그인 이미지라 그쪽이 맞다).
+    return Response(content=plain, media_type=card.mime, headers={
+        "X-Content-Type-Options": "nosniff",
+        "Content-Disposition": "inline",
+    })
+
+
 @router.get("/{contact_id}")
 def get_contact(
     contact_id: int,
@@ -1720,6 +1747,8 @@ CASCADING_LINKS = (
     # 지운다. (표시가 설 수 있는 사람은 리마인드가 나간 사람이라 대개 발송
     # 기록이 먼저 지우기를 막는다.)
     ("call_flags", DealFollowup, "전화 요청 표시"),
+    # 줄에 붙인 명함 이미지(`services/contact_card.py`) — 줄과 함께 사라진다.
+    ("cards", ContactCard, "명함 이미지"),
 )
 
 #: 걸려 있으면 **못 지우는** 것들. 같은 모양이다.

@@ -1054,7 +1054,9 @@
         {# [대표] 배지는 늘 그려 두고 숨김만 바꾼다 — 표에서 `투자사 대표` 칸을 고치면
            `contacts.js` 가 그 자리에서 켜고 끈다. #}
         <td class="stick stick-b"><b class="cell" data-field="name">{{ r.name }}</b><span
-            class="tag ceo-badge"{% if not r.is_firm_ceo %} hidden{% endif %}>대표</span></td>
+            class="tag ceo-badge"{% if not r.is_firm_ceo %} hidden{% endif %}>대표</span>{% if page.investors and r.has_card %}<a
+            class="card-link muted" href="/api/contacts/{{ r.id }}/card" target="_blank" rel="noopener"
+            onclick="event.stopPropagation()" title="명함 이미지 보기">명함</a>{% endif %}</td>
         <td class="cell ellipsis" data-field="firm" title="{{ r.firm }}">{{ r.firm }}</td>
         <td class="cell" data-field="department" data-type="pick">{{ r.department }}</td>
         <td class="cell" data-field="title" data-type="pick">{{ r.title }}</td>

@@ -948,6 +948,25 @@ def test_agent_token_is_the_fallback_secret(monkeypatch):
         secret_box.open_(sealed_value)
 
 
+def test_adding_secret_key_keeps_old_values_open(monkeypatch):
+    """발송기 토큰으로 잠가 둔 뒤 전용 열쇠를 넣어도 옛 값이 풀리고, 새 값은 전용 열쇠로 잠긴다."""
+    from app.services import secret_box
+
+    monkeypatch.delenv("DEALFLOW_SECRET_KEY", raising=False)
+    monkeypatch.setenv("DEALFLOW_AGENT_TOKEN", "agt_server_random_value_for_test")
+    old = secret_box.seal("before")
+
+    monkeypatch.setenv("DEALFLOW_SECRET_KEY", "test-only-new-dedicated-key")
+    assert secret_box.open_(old) == "before"              # 옛 값도 풀린다
+    new = secret_box.seal("after")
+    assert secret_box.open_(new) == "after"
+
+    # 새 값은 전용 열쇠로 잠겼다 — 토큰만으로는 못 푼다.
+    monkeypatch.delenv("DEALFLOW_SECRET_KEY")
+    with pytest.raises(secret_box.CannotOpen):
+        secret_box.open_(new)
+
+
 def test_panel_comes_first_then_env(client, db, people, sealed, configured, monkeypatch):
     from app.services import sourcing_mail
 
