@@ -38,10 +38,15 @@
     // **문서 기준** 위치로 잰다. 화면 기준(`rect.top`)으로 재면 페이지를
     // 세로로 밀 때마다 값이 바뀌어 표 키가 출렁인다.
     var top = wrap.getBoundingClientRect().top + (window.pageYOffset || 0);
+    var room = window.innerHeight - top - GAP;
     // 감싸개가 아예 첫 화면 밖에서 시작하면(IR 발송처럼 표가 페이지 중간의
     // 한 토막일 때) `머리 밑에 맞추기`는 뜻이 없다 — 남는 자리가 0 이하라
     // 표가 통째로 사라진다. 그때도 `화면 한 장`으로 본다.
-    if (window.innerHeight - top - GAP <= 0) mode = "screen";
+    // 남는 자리가 있어도 몇 줄 안 되면(CSS `--fit-min` 보다 얕으면) 마찬가지다
+    // — 머리행과 한두 줄만 보이는 표는 줄이 없는 것처럼 읽힌다. 그 문턱도
+    // CSS 가 정한다(숫자를 여기 옮겨 적지 않는다).
+    var least = parseFloat(getComputedStyle(wrap).getPropertyValue("--fit-min")) || 0;
+    if (room <= 0 || room < least) mode = "screen";
     var head;
     if (mode === "screen") {
       // 머리가 화면보다 크거나 그에 가까운 배치(폰은 사이드바가 표 위로 쌓여
