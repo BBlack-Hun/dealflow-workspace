@@ -1,7 +1,8 @@
 """투자사 명단 줄의 명함 이미지 — 줄마다 한 장.
 
-보기만 있다(`GET /api/contacts/{id}/card`). 넣는 길은 운영 스크립트가 `set_card`
-를 부르는 것뿐이다. commit 은 부르는 쪽이 한다.
+보기(`GET /api/contacts/{id}/card`)와 올리기·지우기(`PUT`·`DELETE` 같은 주소, 상세 창
+`명함` 탭)가 이 함수들을 부른다. 운영 스크립트도 `set_card` 를 쓸 수 있다.
+commit 은 부르는 쪽이 한다.
 """
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from ..models import ContactCard, VcContact
 from . import secret_box
+from ..clock import now_iso as _now_iso
 
 MAX_BYTES = 3 * 1024 * 1024
 
@@ -54,8 +56,24 @@ def set_card(db: Session, contact_id: int, data: bytes,
         card.mime = mime
         card.data = sealed
         card.created_by = user_id
+        card.created_at = _now_iso()   # 바꿔 넣은 때 — 처음 넣은 때가 남으면 헷갈린다
     db.flush()
     return card
+
+
+def delete_card(db: Session, contact_id: int) -> bool:
+    """그 줄의 명함을 지운다. 지운 것이 있으면 True. flush 까지만 한다.
+
+    **줄로 지운다**(한꺼번에 지우기 문장이 아니라 `db.delete`). 그래야 수정 기록이
+    `삭제` 를 남긴다(`edit_log` 는 flush 를 지나는 줄만 본다) — 관리자가 남의 줄
+    명함을 지운 것이 거기 말고 안 남는다.
+    """
+    card = get_card(db, contact_id)
+    if card is None:
+        return False
+    db.delete(card)
+    db.flush()
+    return True
 
 
 def get_card(db: Session, contact_id: int) -> Optional[ContactCard]:

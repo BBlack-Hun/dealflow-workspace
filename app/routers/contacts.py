@@ -17,7 +17,7 @@ from typing import Dict, List, Optional, Tuple
 
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Response
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from pydantic import BaseModel, field_validator
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
@@ -1213,6 +1213,38 @@ def get_contact_card(contact_id: int, db: Session = Depends(get_db),
     })
 
 
+@router.put("/{contact_id}/card")
+def put_contact_card(contact_id: int, file: UploadFile = File(...),
+                     db: Session = Depends(get_db),
+                     user: User = Depends(get_current_user)):
+    """명함 이미지를 올리거나 바꾼다(상세 창 `명함` 탭). 권한은 보기와 같은 `_owned`.
+
+    형식(PNG·JPEG)·크기 검사와 잠그기는 `contact_card.set_card` 한 곳이 한다.
+    여기서는 한도보다 **한 바이트만 더** 읽는다 — 넘친 것은 그쪽이 "너무 큽니다"로
+    거절하고, 아주 큰 파일을 통째로 메모리에 올리지 않는다.
+    """
+    _owned(db, contact_id, user)
+    data = file.file.read(contact_card.MAX_BYTES + 1)
+    try:
+        contact_card.set_card(db, contact_id, data, user_id=user.id)
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e)) from None
+    db.commit()
+    return {"ok": True, "has_card": True}
+
+
+@router.delete("/{contact_id}/card")
+def delete_contact_card(contact_id: int, db: Session = Depends(get_db),
+                        user: User = Depends(get_current_user)):
+    """명함 이미지를 지운다. 권한은 `_owned`. 없으면 404."""
+    _owned(db, contact_id, user)
+    if not contact_card.delete_card(db, contact_id):
+        raise HTTPException(status_code=404, detail="명함이 없습니다")
+    db.commit()
+    return {"ok": True, "has_card": False}
+
+
 @router.get("/{contact_id}")
 def get_contact(
     contact_id: int,
@@ -1255,6 +1287,8 @@ def get_contact(
         "contact": {
             "id": contact.id,
             "name": contact.name,
+            # 상세 창 `명함` 탭이 보기·바꾸기를 고른다. 바이트는 읽지 않는다.
+            "has_card": contact.id in contact_card.card_ids(db, [contact.id]),
             "title": contact.title or "",
             "firm": contact.firm or "",
             "group_name": contact.group_name or "",

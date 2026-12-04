@@ -187,12 +187,15 @@
     // 남는다(위 `reload` 의 까닭 그대로). 되돌린 즉시 다시 받지 않는 것은
     // 창이 닫혀 버려 줄이 빠진 것을 사람이 못 보기 때문이다.
     onClose: function () {
-      if (!timelineChanged) return;
+      // 명함을 올리거나 지웠어도 같다 — 표의 이름 옆 `명함` 링크는 서버가 그린다.
+      if (!timelineChanged && !cardChanged) return;
       timelineChanged = false;
+      cardChanged = false;
       reload();
     }
   });
   var timelineChanged = false;
+  var cardChanged = false;
 
   // 다른 줄로 넘어갈 때 묻는 말. 닫을 때와 하는 일이 달라 문구도 다르다 —
   // "닫을까요" 라고 물어 놓고 다른 줄을 여는 창이면 무엇을 누른 건지 모른다.
@@ -215,6 +218,9 @@
     Array.prototype.forEach.call(document.querySelectorAll("[data-panel]"), function (p) {
       p.hidden = p.getAttribute("data-panel") !== name;
     });
+    // 명함 이미지는 탭을 열 때만 받는다 — 줄을 열 때마다 받으면 안 볼 이미지를
+    // 서버가 매번 풀어 보낸다.
+    if (name === "card") cardShowImage();
   }
 
   // 그 명단에만 있는 칸들. **이름을 여기 적어 두지 않는다** — 서버가 그린
@@ -352,6 +358,7 @@
         if (!d.contact) { setMsg("심사역을 불러오지 못했습니다", true); return; }
         current = d.contact.id;
         fillForm(d.contact);
+        cardSet(d.contact.has_card);
         // IR 기업 연결 표시 — 그 칸이 있는 화면만(`ir_link_badge.js`).
         if (window.IrLinkBadge) window.IrLinkBadge.show(d.ir_link || null);
         renderTimeline(d.timeline || []);
@@ -689,6 +696,7 @@
     // 다른 줄을 누를 때와 같은 확인을 거친다.
     if (!modal.allowLeave(ASK_SWITCH)) return;
     current = null;
+    cardSet(null);   // 아직 없는 줄에는 명함을 붙일 곳이 없다
     // 연결 상태는 **비워 두지 않는다.** `<select>` 를 빈 값으로 두면 아무
     // 보기도 안 골라진 채로 서서, 새로 넣는 사람마다 값이 제각각이 된다.
     // 그 칸이 없는 명단에서는 `fillForm` 이 건너뛴다(스타트업 표에는 없다).
@@ -703,6 +711,151 @@
   });
   Array.prototype.forEach.call(document.querySelectorAll(".detail-tab"), function (b) {
     b.addEventListener("click", function () { showTab(b.getAttribute("data-tab")); });
+  });
+
+  // ── 명함 탭 — 올리면 바로 저장한다 ──────────────────────────────────────
+  //
+  // [저장] 을 기다리지 않는다. 명함은 줄의 칸이 아니라 따로 둔 이미지라
+  // (`contact_card`), 폼의 미저장 확인(`readForm`)에 섞이면 안 고쳐도 묻는 창이 된다.
+  //
+  // **큰 사진은 여기서 줄인다.** 폰 사진은 수 MB 라 서버 한도(3MB)를 넘고, 넘지
+  // 않아도 매일 백업마다 같이 실린다. 그림을 `data:` 주소로 읽는 까닭: 화면의
+  // CSP 가 `blob:` 그림을 막는다(`main.CONTENT_SECURITY_POLICY` 의 img-src).
+  // 아이폰 HEIC 는 사파리만 열 수 있다 — 못 열면 그렇게 말한다.
+  var CARD_KEEP_BYTES = 1024 * 1024;   // 이보다 작은 PNG·JPEG 는 손대지 않고 보낸다
+  var CARD_MAX_SIDE = 1600;            // 줄일 때 긴 변(px) — 명함 글씨가 읽히는 크기
+  var cardHas = false;
+
+  function cardMsg(text, isError) {
+    var m = el("card-msg");
+    if (!m) return;
+    m.textContent = text || "";
+    m.className = "hint" + (isError ? " error" : "");
+  }
+
+  // 줄을 열 때 부른다. `has` 가 null 이면 새 줄 추가 — 탭을 감춘다.
+  function cardSet(has) {
+    var tab = el("card-tab");
+    if (!tab) return;                    // 스타트업 화면에는 명함 탭이 없다
+    tab.hidden = has === null;
+    cardHas = !!has;
+    cardMsg("");
+    var img = el("card-img");
+    img.hidden = true;
+    img.removeAttribute("src");
+    el("card-empty").hidden = cardHas;
+    el("card-delete").hidden = !cardHas;
+    el("card-pick").textContent = cardHas ? "명함 바꾸기" : "명함 올리기";
+  }
+
+  function cardShowImage() {
+    var img = el("card-img");
+    if (!img || !cardHas || !current) return;
+    img.hidden = false;
+    // 바꿔 올린 직후에도 새 그림이 오게 주소를 매번 다르게 한다(응답은 no-store 지만
+    // 같은 주소면 화면이 다시 받지 않는다).
+    img.src = "/api/contacts/" + current + "/card?t=" + Date.now();
+  }
+
+  function cardReadDataUrl(file) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () { resolve(reader.result); };
+      reader.onerror = function () { reject(new Error("파일을 읽지 못했습니다")); };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  // 그대로 보낼 것은 그대로, 아니면 긴 변 1600px 의 JPEG 로 다시 그린다.
+  function cardPrepare(file) {
+    if (/^image\/(png|jpeg)$/.test(file.type) && file.size <= CARD_KEEP_BYTES) {
+      return Promise.resolve(file);
+    }
+    return cardReadDataUrl(file).then(function (url) {
+      return new Promise(function (resolve, reject) {
+        var pic = new Image();
+        pic.onload = function () {
+          var w = pic.naturalWidth, h = pic.naturalHeight;
+          var scale = Math.min(1, CARD_MAX_SIDE / Math.max(w, h));
+          var canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round(w * scale));
+          canvas.height = Math.max(1, Math.round(h * scale));
+          var ctx = canvas.getContext("2d");
+          ctx.fillStyle = "#fff";        // 투명한 PNG 가 JPEG 에서 검게 되지 않게
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(pic, 0, 0, canvas.width, canvas.height);
+          canvas.toBlob(function (blob) {
+            if (blob) resolve(blob);
+            else reject(new Error("이미지를 줄이지 못했습니다"));
+          }, "image/jpeg", 0.88);
+        };
+        pic.onerror = function () {
+          reject(new Error("이 브라우저가 열 수 없는 이미지입니다 — JPG·PNG 로 바꿔 올려 주세요" +
+                           "(아이폰 사진은 사파리에서 올리면 됩니다)"));
+        };
+        pic.src = url;
+      });
+    });
+  }
+
+  function cardUpload(file) {
+    var id = current;                    // 올리는 사이 다른 줄을 열어도 이 줄에 붙인다
+    if (!id) return;
+    var looksImage = /^image\//.test(file.type || "") || /\.(heic|heif)$/i.test(file.name || "");
+    if (!looksImage) { cardMsg("이미지 파일만 올릴 수 있습니다", true); return; }
+    cardMsg("올리는 중…");
+    cardPrepare(file).then(function (blob) {
+      var form = new FormData();
+      form.append("file", blob, "card");
+      return fetch("/api/contacts/" + id + "/card", { method: "PUT", body: form });
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (d) {
+        if (!r.ok) throw new Error(d.detail || "명함을 올리지 못했습니다");
+      });
+    }).then(function () {
+      cardChanged = true;
+      if (current !== id) return;
+      cardSet(true);
+      cardShowImage();
+      cardMsg("명함을 저장했습니다");
+    }).catch(function (err) {
+      if (current === id) cardMsg(err.message || "명함을 올리지 못했습니다", true);
+    });
+  }
+
+  on("card-pick", "click", function () { el("card-file").click(); });
+  on("card-file", "change", function () {
+    var input = el("card-file");
+    var file = input.files && input.files[0];
+    input.value = "";                    // 같은 파일을 다시 골라도 바뀐 것으로 잡히게
+    if (file) cardUpload(file);
+  });
+  on("card-delete", "click", function () {
+    var id = current;
+    if (!id || !window.confirm("이 명함을 지울까요? 되돌릴 수 없습니다.")) return;
+    fetch("/api/contacts/" + id + "/card", { method: "DELETE" })
+      .then(function (r) {
+        if (!r.ok && r.status !== 404) throw new Error("명함을 지우지 못했습니다");
+        cardChanged = true;
+        if (current !== id) return;
+        cardSet(false);
+        cardMsg("명함을 지웠습니다");
+      })
+      .catch(function (err) { cardMsg(err.message, true); });
+  });
+  // 붙여넣기는 **명함 탭이 열려 있을 때만** 받는다. 다른 탭의 글자 칸에 붙여넣는
+  // 것을 가로채지 않는다.
+  document.addEventListener("paste", function (e) {
+    var body = document.querySelector('[data-panel="card"]');
+    if (!body || body.hidden || panel.hidden || !current) return;
+    var items = (e.clipboardData && e.clipboardData.items) || [];
+    for (var i = 0; i < items.length; i += 1) {
+      if (items[i].kind === "file" && /^image\//.test(items[i].type)) {
+        var file = items[i].getAsFile();
+        if (file) { e.preventDefault(); cardUpload(file); }
+        return;
+      }
+    }
   });
   var density = el("density-toggle");
   if (density) {
