@@ -40,6 +40,13 @@ const FLOOR = (function () {
   return parseInt(m[1], 10);
 })();
 
+// 몇 줄도 안 남으면 `화면 한 장`으로 바꾸는 문턱 — 이것도 원본에서 뽑는다.
+const FIT_MIN = (function () {
+  const m = /--fit-min:\s*(\d+)px/.exec(fs.readFileSync(CSS, "utf8"));
+  assert.ok(m, "app.css 의 `.table-wrap.wide` 에 `--fit-min` 이 없다");
+  return parseInt(m[1], 10);
+})();
+
 // ── 아주 작은 화면 ────────────────────────────────────────────────────────
 // 이 DOM 에는 배치가 없다. 검사가 **자리를 직접 말해 주고**(`top`), 화면
 // 코드가 그 자리를 어떻게 쓰는지만 본다.
@@ -71,7 +78,11 @@ function run(wraps, innerH) {
     },
     window: { innerHeight: innerH, pageYOffset: 0, addEventListener() {} },
     getComputedStyle(el) {
-      return { getPropertyValue(k) { return k === "--fit" ? el.fit : ""; } };
+      return { getPropertyValue(k) {
+        if (k === "--fit") return el.fit;
+        if (k === "--fit-min") return " " + FIT_MIN + "px";   // 브라우저는 앞 공백을 붙여 준다
+        return "";
+      } };
     },
     requestAnimationFrame(fn) { fn(); },
   };
@@ -244,6 +255,44 @@ for (const h of HEIGHTS) {
   const bare = Math.min(102, 900 - (291 + GAP));   // min-height 가 없을 때의 키
   assert.ok(bare < DEEPEST,
     "최소 키가 없어도 필터 창이 들어간다면, 6-a·6-b 는 아무것도 안 지킨다");
+}
+
+// ── 7) ★ 몇 줄도 안 남으면 화면 한 장을 준다 ──────────────────────────────
+//
+// 12/04 투자사 관리 현황(명단·열 설정 펼침, 참고 자료 두 줄)에서 창 높이 약
+// 835px 에 감싸개가 약 690px 에서 시작했다. 머리 밑에 맞추면 남는 자리가
+// 약 130px — 머리행과 한 줄만 보여 121명 중 1명뿐인 줄 알았다.
+{
+  const innerH = 835, top = 690;
+  assert.ok(innerH - top - GAP < FIT_MIN,
+    "이 자리가 문턱보다 깊다면 7) 은 아무것도 안 지킨다");
+  const wrap = makeWrap({ top: top, natural: 6236 });
+  run([wrap], innerH);
+  const height = applyCss(wrap, innerH);
+  assert.ok(height > FLOOR,
+    `머리 ${top}px · 창 ${innerH}px: 표가 ${height}px 로 얇다 — 몇 줄밖에 안 보인다`);
+  assert.ok(height <= innerH - GAP,
+    `머리 ${top}px · 창 ${innerH}px: 감싸개 키 ${height}px 가 화면보다 커서 ` +
+    "한 번 내려도 가로 스크롤바가 안 보인다");
+}
+
+// 7-b) 문턱 바로 위에서는 지금처럼 머리 밑에 맞춘다(쉬는 자리에서 스크롤바가 보인다).
+{
+  const innerH = 900, top = innerH - GAP - FIT_MIN;      // 남는 자리 = 문턱
+  const wrap = makeWrap({ top: top, natural: 6236 });
+  run([wrap], innerH);
+  const height = applyCss(wrap, innerH);
+  assert.ok(top + height <= innerH,
+    `문턱(${FIT_MIN}px)과 같은 자리에서 감싸개가 화면 밖으로 나갔다`);
+}
+
+// 7-c) 문턱이 실측 데스크톱 자리를 넘지 않는다 — 넘으면 1) 이 지키던 화면이
+// `화면 한 장`으로 바뀌어 쉬는 자리에서 스크롤바가 안 보인다.
+for (const h of HEIGHTS) {
+  for (const spec of REAL) {
+    assert.ok(h - spec.top - GAP >= FIT_MIN,
+      `${spec.name} (창 ${h}px): 남는 자리 ${h - spec.top - GAP}px 가 문턱 ${FIT_MIN}px 보다 얕다`);
+  }
 }
 
 console.log("table_fit_test.js ok");
