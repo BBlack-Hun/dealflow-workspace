@@ -36,6 +36,7 @@ from app.models import (  # noqa: E402
     SenderRoom,
     ConsultingCompany,
     ContactActivity,
+    ContactCard,
     DealBatch,
     DealBatchCompany,
     DealFollowup,
@@ -142,6 +143,8 @@ def purge(db, *, keep_history: bool = False, apply: bool = False) -> dict:
         db.execute(delete(SenderRoom).where(SenderRoom.contact_id.in_(contact_ids)))
         # 리마인드 뒤 `전화 필요` 표시 · 메모 — 담당자 줄을 가리킨다(외래키).
         db.execute(delete(DealFollowup).where(DealFollowup.contact_id.in_(contact_ids)))
+        # 명함 이미지 — 담당자 줄을 가리킨다(외래키).
+        db.execute(delete(ContactCard).where(ContactCard.contact_id.in_(contact_ids)))
         # 딜 소싱 줄이 이 담당자를 가리키면 연결만 끊는다(줄은 남는다) — 한꺼번에
         # 지우기는 flush 를 지나지 않아 앱이 대신 끊어 주지 못한다.
         sourcing_sync.detach(db, contact_ids)
