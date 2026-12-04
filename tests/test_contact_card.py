@@ -348,3 +348,13 @@ def test_관리자가_남의_줄에_올리고_지우면_수정_기록에_남는�
         assert all("before" not in c and "after" not in c
                    for c in json.loads(lg.changes_json or "[]")
                    if c.get("field") == "data")
+
+
+def test_팀원_화면_보기_중에_올리면_올린_사람은_관리자(u1_admin, client, db, rows, users):
+    from app.models import ContactCard
+
+    client.post("/login", data={"phone": "01000000001", "password": DEMO_PASSWORD})
+    client.cookies.set("dealflow_view_as", str(users["u2"].id))
+    cid = rows["마담당"].id
+    assert _put(client, cid, PNG).status_code == 200
+    assert db.query(ContactCard).filter_by(contact_id=cid).one().created_by == users["u1"].id

@@ -1226,7 +1226,8 @@ def put_contact_card(contact_id: int, file: UploadFile = File(...),
     _owned(db, contact_id, user)
     data = file.file.read(contact_card.MAX_BYTES + 1)
     try:
-        contact_card.set_card(db, contact_id, data, user_id=user.id)
+        # 올린 사람은 **실제로 누른 사람** — 팀원 화면 보기 중이면 관리자(`doer`).
+        contact_card.set_card(db, contact_id, data, user_id=doer(user).id)
     except ValueError as e:
         db.rollback()
         raise HTTPException(status_code=400, detail=str(e)) from None

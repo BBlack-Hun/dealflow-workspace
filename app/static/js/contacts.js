@@ -813,13 +813,19 @@
         if (!r.ok) throw new Error(d.detail || "명함을 올리지 못했습니다");
       });
     }).then(function () {
+      // 끝나기 전에 창을 닫았으면 `onClose` 의 다시 받기가 이미 지나갔다 — 여기서
+      // 받는다. 안 그러면 표의 이름 옆 `명함` 링크가 옛 상태로 남는다.
+      if (!modal.isOpen()) { reload(); return; }
       cardChanged = true;
       if (current !== id) return;
       cardSet(true);
       cardShowImage();
       cardMsg("명함을 저장했습니다");
     }).catch(function (err) {
-      if (current === id) cardMsg(err.message || "명함을 올리지 못했습니다", true);
+      var text = err.message || "명함을 올리지 못했습니다";
+      // 닫힌 창에 적으면 아무도 못 본다.
+      if (!modal.isOpen()) { window.alert(text); return; }
+      if (current === id) cardMsg(text, true);
     });
   }
 
@@ -836,12 +842,16 @@
     fetch("/api/contacts/" + id + "/card", { method: "DELETE" })
       .then(function (r) {
         if (!r.ok && r.status !== 404) throw new Error("명함을 지우지 못했습니다");
+        if (!modal.isOpen()) { reload(); return; }   // 올리기와 같은 까닭
         cardChanged = true;
         if (current !== id) return;
         cardSet(false);
         cardMsg("명함을 지웠습니다");
       })
-      .catch(function (err) { cardMsg(err.message, true); });
+      .catch(function (err) {
+        if (!modal.isOpen()) { window.alert(err.message); return; }
+        if (current === id) cardMsg(err.message, true);
+      });
   });
   // 붙여넣기는 **명함 탭이 열려 있을 때만** 받는다. 다른 탭의 글자 칸에 붙여넣는
   // 것을 가로채지 않는다.
