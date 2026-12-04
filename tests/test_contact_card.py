@@ -228,3 +228,133 @@ def test_card_key_is_separate_from_mail_password_key(monkeypatch):
     sealed_pw = secret_box.seal("pw")
     with pytest.raises(secret_box.CannotOpen):
         secret_box.open_bytes(sealed_pw.encode("ascii"))
+
+
+# ── 올리기 · 바꾸기 · 지우기 (상세 창 `명함` 탭) ─────────────────────────────
+
+def _put(client, cid, data, name="card.png", mime="image/png", **kw):
+    return client.put(f"/api/contacts/{cid}/card",
+                      files={"file": (name, data, mime)}, **kw)
+
+
+def test_올리면_암호화해_저장하고_보기로_같은_바이트(team, db, rows):
+    from app.models import ContactCard
+
+    cid = rows["가담당"].id
+    res = _put(team, cid, PNG)
+    assert res.status_code == 200 and res.json()["has_card"] is True
+    stored = db.query(ContactCard).filter_by(contact_id=cid).one()
+    assert stored.data != PNG and stored.created_by is not None
+    got = team.get(f"/api/contacts/{cid}/card")
+    assert got.status_code == 200 and got.content == PNG
+
+
+def test_다시_올리면_바꿔_넣는다(team, db, rows):
+    from app.models import ContactCard
+
+    cid = rows["가담당"].id
+    assert _put(team, cid, PNG).status_code == 200
+    assert _put(team, cid, JPG, "card.jpg", "image/jpeg").status_code == 200
+    db.expire_all()
+    assert db.query(ContactCard).filter_by(contact_id=cid).count() == 1
+    got = team.get(f"/api/contacts/{cid}/card")
+    assert got.headers["content-type"] == "image/jpeg" and got.content == JPG
+
+
+def test_남의_줄에는_못_올리고_못_지운다(team, db, rows):
+    from app.models import ContactCard
+    from app.services import contact_card as cc
+
+    cid = rows["마담당"].id
+    assert _put(team, cid, PNG).status_code == 404
+    cc.set_card(db, cid, JPG)
+    db.commit()
+    assert team.delete(f"/api/contacts/{cid}/card").status_code == 404
+    db.expire_all()
+    assert db.query(ContactCard).filter_by(contact_id=cid).count() == 1
+
+
+@pytest.mark.parametrize("data", [b"GIF89a-not-allowed", b"", b"<svg onload=1>"])
+def test_PNG_JPEG_가_아니면_400_과_까닭(team, db, rows, data):
+    from app.models import ContactCard
+
+    res = _put(team, rows["가담당"].id, data, "card.png", "image/png")
+    assert res.status_code == 400 and res.json()["detail"]
+    assert db.query(ContactCard).count() == 0
+
+
+def test_너무_크면_400(team, db, rows):
+    from app.models import ContactCard
+    from app.services import contact_card as cc
+
+    big = PNG + b"\0" * cc.MAX_BYTES
+    res = _put(team, rows["가담당"].id, big)
+    assert res.status_code == 400 and "큽니다" in res.json()["detail"]
+    assert db.query(ContactCard).count() == 0
+
+
+def test_지우면_보기는_404_없는_것을_지우면_404(team, db, rows):
+    cid = rows["가담당"].id
+    assert _put(team, cid, PNG).status_code == 200
+    res = team.delete(f"/api/contacts/{cid}/card")
+    assert res.status_code == 200 and res.json()["has_card"] is False
+    assert team.get(f"/api/contacts/{cid}/card").status_code == 404
+    assert team.delete(f"/api/contacts/{cid}/card").status_code == 404
+
+
+def test_다른_사이트에서_온_올리기는_막는다(team, db, rows):
+    from app.models import ContactCard
+
+    res = _put(team, rows["가담당"].id, PNG,
+               headers={"origin": "https://evil.example"})
+    assert res.status_code == 403
+    assert db.query(ContactCard).count() == 0
+
+
+def test_로그인_안_하면_못_올린다(client, db, rows):
+    from app.models import ContactCard
+
+    assert _put(client, rows["가담당"].id, PNG).status_code in (401, 403)
+    assert db.query(ContactCard).count() == 0
+
+
+def test_줄_조회에_명함_유무(team, db, rows):
+    cid = rows["가담당"].id
+    assert team.get(f"/api/contacts/{cid}").json()["contact"]["has_card"] is False
+    _put(team, cid, PNG)
+    assert team.get(f"/api/contacts/{cid}").json()["contact"]["has_card"] is True
+
+
+def test_명함_탭은_투자사_화면에만(team, rows):
+    html = team.get("/contacts", params={"sheet": SHEET}).text
+    assert 'id="card-tab"' in html and 'data-panel="card"' in html
+    assert 'id="card-tab"' not in team.get("/startup").text
+
+
+def test_관리자가_남의_줄에_올리고_지우면_수정_기록에_남는다_이미지는_안_실린다(u1_admin, client, db, rows):
+    import json
+
+    from app.models import EditLog
+
+    client.post("/login", data={"phone": "01000000001", "password": DEMO_PASSWORD})
+    cid = rows["마담당"].id                       # u2 의 줄 — 관리자(u1)는 고칠 수 있다
+    assert _put(client, cid, PNG).status_code == 200
+    assert client.delete(f"/api/contacts/{cid}/card").status_code == 200
+    logs = db.query(EditLog).filter_by(table_name="contact_cards").all()
+    assert {lg.action for lg in logs} >= {"create", "delete"}
+    for lg in logs:
+        assert b"fake-png-body".decode() not in (lg.changes_json or "")
+        # 이미지(`data`)는 값이 실리지 않는다 — 형식(`mime`)만 값이 남는다.
+        assert all("before" not in c and "after" not in c
+                   for c in json.loads(lg.changes_json or "[]")
+                   if c.get("field") == "data")
+
+
+def test_팀원_화면_보기_중에_올리면_올린_사람은_관리자(u1_admin, client, db, rows, users):
+    from app.models import ContactCard
+
+    client.post("/login", data={"phone": "01000000001", "password": DEMO_PASSWORD})
+    client.cookies.set("dealflow_view_as", str(users["u2"].id))
+    cid = rows["마담당"].id
+    assert _put(client, cid, PNG).status_code == 200
+    assert db.query(ContactCard).filter_by(contact_id=cid).one().created_by == users["u1"].id

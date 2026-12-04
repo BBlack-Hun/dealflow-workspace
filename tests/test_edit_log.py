@@ -21,7 +21,7 @@ import re
 from pathlib import Path
 
 import pytest
-from sqlalchemy import Integer, String, Text
+from sqlalchemy import Integer, LargeBinary, String, Text
 
 from .conftest import DEMO_PASSWORD
 
@@ -665,6 +665,9 @@ WRITE_ROUTES = {
     ("POST", "/api/contacts/columns/{column_id}/delete"): WATCHED,
     ("POST", "/api/contacts"): WATCHED,
     ("PATCH", "/api/contacts/{contact_id}"): WATCHED,
+    # 상세 창 `명함` 탭 — 관리자는 남의 줄에도 올리고 지운다(`_owned`).
+    ("PUT", "/api/contacts/{contact_id}/card"): WATCHED,
+    ("DELETE", "/api/contacts/{contact_id}/card"): WATCHED,
     ("DELETE", "/api/contacts/{contact_id}"): WATCHED,
     # 감춘 줄을 골라 한꺼번에 지운다. **줄마다 한 줄씩** 남는다
     # (`confirm` 없이 부르면 세어 보기만 하고 아무 것도 안 지운다).
@@ -919,12 +922,13 @@ def test_the_six_shared_routers_still_hold_the_forty_nine_paths(portal):
     for (_m, _p), mod in _write_routes(portal["app"]).items():
         if mod in SHARED_ROUTERS:
             counted[mod] = counted.get(mod, 0) + 1
-    # contacts 는 명단 라우터 19 + 참고 자료 6 이다(참고 자료는 주소에 접두가
+    # contacts 는 명단 라우터 21 + 참고 자료 6 이다(참고 자료는 주소에 접두가
     # 없어 파일만 같이 쓴다). 15번째가 감춘 줄 한꺼번에 지우기(`/bulk-delete`),
     # 16번째가 관리자의 탭 지우기(`/sheets/delete`)다. 17번째가 딜소개 메모 →
     # 활동 이력(`/memo-intro` — #52)이다. 18번째가 고른 줄 한 번에 이관
     # (`/bulk-transfer`)이다. 19번째가 딜 제안 관리의 [반응 없음에서 빼기]
-    # (`/{contact_id}/no-reaction` — 11/11)다.
+    # (`/{contact_id}/no-reaction` — 11/11)다. 20 · 21번째가 상세 창 `명함` 탭의
+    # 올리기 · 지우기(`/{contact_id}/card` PUT · DELETE — 12/04)다.
     # ir 의 12번째는 미팅 요청을 손으로 보냈다고 적는 자리다. 13 · 14번째는
     # 리마인드 뒤 `답 없음 · 전화 필요` 켜고 끄기와 그 메모다(10/17 회의 #37).
     # 15번째는 IR 자료 검토 요청을 손으로 보냈다고 적는 자리다(#79). 16 · 17번째는
@@ -964,7 +968,7 @@ def test_the_six_shared_routers_still_hold_the_forty_nine_paths(portal):
     # custom_columns 의 일곱은 관리자 `컬럼 관리` 여섯(붙이기 · 이름 · 순서 · 자리 ·
     # 숨김 · 삭제)과 표에서 추가 칸 값 적기 하나다.
     assert counted == {"companies": 9, "ir": 19, "consulting": 11,
-                       "templates_crud": 7, "sourcing": 14, "contacts": 25,
+                       "templates_crud": 7, "sourcing": 14, "contacts": 27,
                        "series_a": 5, "forecast": 4, "custom_columns": 7}
 
 
@@ -1128,8 +1132,14 @@ def _sample_row(db, model, *, owner_is=None):
         if column.nullable or column.default is not None \
                 or column.server_default is not None:
             continue
-        setattr(row, column.key,
-                1 if isinstance(column.type, Integer) else "시험값")
+        # 바이트 칸(명함 이미지)에 글자를 넣으면 저장에서 멎는다.
+        if isinstance(column.type, Integer):
+            value = 1
+        elif isinstance(column.type, LargeBinary):
+            value = b"test-bytes"
+        else:
+            value = "시험값"
+        setattr(row, column.key, value)
     if watch.owner and watch.owner != "id" and owner_is is not None:
         setattr(row, watch.owner, owner_is)
     # 표 안에서 다시 가리는 표가 있다(`Watch.only` — 지금은 활동 이력 하나).

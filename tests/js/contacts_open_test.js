@@ -45,6 +45,7 @@ function makeEl(id) {
     },
     getAttribute(k) { return k in attrs ? attrs[k] : null; },
     setAttribute(k, v) { attrs[k] = v; },
+    removeAttribute(k) { delete attrs[k]; },
     hasAttribute(k) { return k in attrs; },
     addEventListener(type, fn) { (el.handlers[type] = el.handlers[type] || []).push(fn); },
     fire(type, ev) { (el.handlers[type] || []).forEach(function (fn) { fn(ev); }); },

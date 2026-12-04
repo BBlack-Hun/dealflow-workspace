@@ -372,6 +372,13 @@ WATCHED: Dict[str, Watch] = {
         why="2단계 자동화 스위치. 팀 현황에서 관리자가 켜고 끄는 팀 공용 자리이고, "
             "시험 모드를 끄는 순간 **진짜 상대에게** 나가기 시작한다 — 누가 언제 "
             "껐는지 물을 자리가 여기뿐이다."),
+    "contact_cards": Watch(
+        owner=None, href="/contacts", label=_sequence_label,
+        why="투자사 줄의 명함 이미지(상세 창 `명함` 탭에서 올리고 바꾸고 지운다). "
+            "주인 칸이 없어(줄의 주인은 담당자 줄 쪽) 공용으로 본다 — 관리자가 남의 "
+            "줄에 올리거나 지운 것이 여기 말고 안 남는다. **이미지는 실리지 않는다** — "
+            "`data` 는 값 허용 목록 밖이라 고칠 때 `바뀜` 으로만 남고, 생기고 사라질 "
+            "때는 빠진다. 값이 남는 것은 형식(`mime`)뿐이다."),
     "sender_rooms": Watch(
         owner=None, href="/team", label=_attr("room_name"),
         why="보내는 계정 카톡 기준 방 제목. 자동화가 이 제목으로 보낸다 — 잘못 "
@@ -408,8 +415,6 @@ WATCHED: Dict[str, Watch] = {
 #: 보지 않는 표와 그 이유. **비워 두지 않는다** — 이유를 적어 두지 않으면
 #: 다음 사람이 '빠뜨린 것인지 일부러 뺀 것인지' 를 알 수 없다.
 UNWATCHED: Dict[str, str] = {
-    "contact_cards": "명함 이미지(암호화한 바이트). 운영 스크립트가 넣고, 바이트를 "
-                     "로그 칸에 실을 수 없다.",
     "edit_logs": "이 표 자신. 로그가 로그를 남기면 끝이 없다.",
     "sessions": "로그인 세션. 기계 기록이고 값에 세션 열쇠가 들어 있다.",
     "agent_devices": "보내는 기기의 상태(몇 초마다 오는 신호). 사람이 고친 것이 아니다.",
@@ -485,6 +490,9 @@ UNWATCHED: Dict[str, str] = {
 # ─────────────────────────────────────────────────────────────────────────────
 
 VALUE_FIELDS = frozenset({
+    # 명함 이미지의 형식(`image/png` · `image/jpeg` 둘뿐) — 이미지 자체(`data`)는
+    # 싣지 않고, 올리고 지운 줄에 무엇이 있었는지만 남긴다(`contact_cards`).
+    "mime",
     # 누가 맡았나 · 어디 속했나 — 남이 바꾸면 발송이 통째로 딴 사람에게 간다.
     "user_id", "assignee_name", "source_sheet", "sheet", "bucket",
     "group_name", "page", "role",
@@ -685,6 +693,8 @@ FIELD_LABELS = {
 #: **표마다 화면 이름이 다른 칸** — `(표, 칸)` 이 위 한 벌보다 먼저다. 같은 `kakao_joined`
 #: 가 투자사 쪽에서는 `카톡방 참여여부`, 기업 쪽에서는 `카톡 연결 여부` 다.
 TABLE_FIELD_LABELS = {
+    ("contact_cards", "data"): "명함 이미지", ("contact_cards", "mime"): "이미지 형식",
+    ("contact_cards", "created_by"): "올린 사람",
     ("vc_contacts", "kakao_joined"): "카톡방 참여여부",
 }
 

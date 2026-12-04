@@ -1433,6 +1433,7 @@
   <div class="detail-tabs">
     <button type="button" class="detail-tab active" data-tab="info">기본 정보</button>
     <button type="button" class="detail-tab" data-tab="timeline">활동 이력</button>
+    {% if page.investors %}<button type="button" class="detail-tab" data-tab="card" id="card-tab">명함</button>{% endif %}
   </div>
 
   <div class="detail-body" data-panel="info">
@@ -1859,6 +1860,24 @@
     <ul class="timeline" id="timeline"></ul>
     <p class="hint">시트에서 임포트한 월별 기록과 서비스가 자동으로 쌓는 발송 이력이 함께 표시됩니다.</p>
   </div>
+
+  {# 명함 — 올리면 **바로 저장된다**([저장] 을 기다리지 않는다). 이미지는 서버에
+     암호화해서 두고(`contact_card`), 표의 이름 옆 `명함` 링크가 같은 이미지를 연다.
+     투자사 화면에만 둔다(표의 링크도 그렇다). #}
+  {% if page.investors %}
+  <div class="detail-body card-body" data-panel="card" hidden>
+    <img class="card-img" id="card-img" alt="명함 이미지" hidden>
+    <p class="muted" id="card-empty">아직 명함이 없습니다.</p>
+    <div class="card-actions">
+      <button type="button" class="primary-btn inline" id="card-pick">명함 올리기</button>
+      <button type="button" class="linkbtn danger" id="card-delete" hidden>명함 지우기</button>
+      <input type="file" id="card-file" accept="image/*,.heic,.heif" hidden>
+    </div>
+    <p class="hint">이미지 파일을 고르거나, 이 탭을 연 채로 캡처를 <b>붙여넣기(⌘V · Ctrl+V)</b> 하세요.
+      큰 사진은 줄여서 올립니다. 서버에는 암호화해서 저장합니다.</p>
+    <p class="hint" id="card-msg" role="status"></p>
+  </div>
+  {% endif %}
 
   {#
     ── [저장]·[삭제] 는 **굴러가지 않는다** ────────────────────────────────
