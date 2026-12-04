@@ -28,6 +28,10 @@ from __future__ import annotations
 
 import pathlib
 import re
+import shutil
+import subprocess
+
+import pytest
 
 CSS = pathlib.Path("app/static/css/app.css")
 BASE = pathlib.Path("app/templates/base.html")
@@ -175,3 +179,18 @@ def test_컨설턴트_표는_공용_폭을_안_받는다():
         "`.table-wrap.wide .sheet-table` 의 min-width 규칙이 없다 — "
         "컨설턴트 표가 공용 폭(2,030px)을 받아 빈 채로 가로로 밀린다"
     )
+
+
+@pytest.mark.skipif(shutil.which("node") is None,
+                    reason="node 미설치 — 브라우저 로직 테스트 생략")
+def test_표_키_셈은_브라우저_코드로_잰다():
+    """셈(머리 밑 맞추기 · 화면 한 장 · 최소 키 · 몇 줄 안 남을 때)은 파일을 그대로 돌려 본다.
+
+    tests/js/table_fit_test.js 가 실측 자리들로 가로 스크롤바가 화면 안인지,
+    남는 자리가 `--fit-min` 보다 얕으면 표에 화면 한 장을 주는지 본다.
+    로컬에서는 `node tests/js/table_fit_test.js` 로도 돈다.
+    """
+    script = pathlib.Path("tests/js/table_fit_test.js")
+    out = subprocess.run([shutil.which("node"), str(script)],
+                         capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stdout + out.stderr
