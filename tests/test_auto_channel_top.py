@@ -194,3 +194,16 @@ def test_empty_room_list_is_a_note(db, users, deals):
     _turn_on(db, rooms=[])
     result = _run(db)
     assert result["status"] == "empty"
+
+
+def test_signature_goes_under_every_room_post(db, users, deals):
+    """투자사에 가는 글 맨 아래 서명(`deals.SIGNATURE_KIND`) — 보내는 계정의 문구."""
+    from app.models import MessageTemplate
+    from app.routers.deals import SIGNATURE_KIND
+
+    db.add(MessageTemplate(user_id=None, kind=SIGNATURE_KIND, body="가나다 서명", is_active=1))
+    db.commit()
+    _turn_on(db)
+    assert _run(db)["status"] == "ready"
+    texts = [j.items[0].message for j in _jobs(db) if j.status == "draft"]
+    assert texts and all(t.endswith("\n\n가나다 서명\n") for t in texts)
