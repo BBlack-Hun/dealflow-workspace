@@ -371,6 +371,7 @@ def compose_message(
     file_links: Optional[str] = None,
     link_blocks: Optional[List[str]] = None,
     after_body: str = "",
+    footer: str = "",
 ) -> ComposeResult:
     """Assemble the final Kakao message text for one contact.
 
@@ -383,6 +384,9 @@ def compose_message(
 
     ``after_body`` 는 본문이 나간 뒤 같은 방에 **따로 한 통**으로 붙는다
     (`parts` 의 마지막). 비면 지금까지와 같다.
+
+    ``footer`` 는 서명이다 — 기업 목록까지 다 지은 **본문 맨 아래**에 빈 줄 하나
+    두고 붙는다(`after_body` 한 통은 그 뒤에 따로). 비면 지금까지와 같다.
     """
     warnings: List[str] = []
     companies = companies or []
@@ -413,6 +417,9 @@ def compose_message(
             parts.append(f"{deal_numbers.label(idx)} {summary}")
 
     body = "\n".join(parts).strip()
+    tail = render_template(footer, contact, company_count=count).strip()
+    if tail:
+        body = f"{body}\n\n{tail}"
 
     # ── 여러 통으로 나눠 보내는 길 ─────────────────────────────────────
     #

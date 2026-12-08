@@ -201,6 +201,10 @@ REMIND_NO_SECTOR_FALLBACK = "선호하는 기업분야 말씀주시면\n맞추�
 #: 딜 소개가 나간 **뒤에 같은 방에 따로 보내는 한 통**(선택). 팀 기본 문구도 폴백도
 #: 없다 — 이 종류의 문구가 없는 계정은 지금까지와 글자 하나 다르지 않다.
 AFTER_DAY1_KIND = "after_day1"
+#: 투자사에 가는 **모든 글 맨 아래** 서명(12/08) — 딜 소개 · 리마인드 · 미팅 요청 ·
+#: 자료 전달 · 딜 소싱 · 자동화 글이 다 이 함수(`_compose_for_contact`)를 지난다.
+#: 폴백 없음 — 문구가 없으면 지금까지와 글자 하나 다르지 않다.
+SIGNATURE_KIND = "signature"
 #: 선호 분야를 물은 분께 **다시 묻지 않는 날 수**(#101) — 사람 단위로 중복 발송을 막는다.
 ASK_AGAIN_DAYS = 30
 #: 이날부터 리마인드 끝에 위 되묻는 말이 붙었다 — 그 전 리마인드는 묻지 않았다.
@@ -499,6 +503,7 @@ def _compose_for_contact(
         # 딜 소개에만 붙는다 — 리마인드 · 자료 전달 · 딜 소싱은 그대로 한 통이다.
         after_body=(_template_body(db, user.id, AFTER_DAY1_KIND, "")
                     if mode == MODE_DEAL else ""),
+        footer=_template_body(db, user.id, SIGNATURE_KIND, ""),
     )
     if share:
         # 기업 덩어리는 **치환을 안 지나게** 다 지은 뒤에 끼운다(존칭 다듬기가
