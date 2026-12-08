@@ -148,8 +148,11 @@ def pick(db: Session, day: date, count: int, exclude_days: int,
     return ordered[:count], skipped
 
 
-def message(companies: List[IrCompany], index: int, period: int) -> str:
-    """한 방에 갈 글 — 기업 덩어리는 딜 소개와 같은 모양, 앞뒤 줄만 방마다 다르다."""
+def message(companies: List[IrCompany], index: int, period: int, sign: str = "") -> str:
+    """한 방에 갈 글 — 기업 덩어리는 딜 소개와 같은 모양, 앞뒤 줄만 방마다 다르다.
+
+    `sign` 은 투자사에 가는 글 맨 아래 서명(`deals.SIGNATURE_KIND`) — 맺음 줄 아래.
+    """
     from ...routers import deals as deals_view
 
     header = HEADERS[(index + period) % len(HEADERS)]
@@ -159,7 +162,7 @@ def message(companies: List[IrCompany], index: int, period: int) -> str:
     body = mc.compose_message(header, intro, nobody,
                               [deals_view._to_company_view(c) for c in companies],
                               stage=mc.STAGE_DAY1).text.strip()
-    return f"{body}\n\n{footer}\n"
+    return "\n\n".join(x for x in (body, footer, sign.strip()) if x) + "\n"
 
 
 def collect(db: Session, row: Automation, sender: User,
@@ -175,9 +178,12 @@ def collect(db: Session, row: Automation, sender: User,
                          spacing=(values["gap_min"], values["gap_max"]))
     if not companies:
         return batch
+    from ...routers import deals as deals_view
+
+    sign = deals_view._template_body(db, sender.id, deals_view.SIGNATURE_KIND, "")
     for index, room in enumerate(rooms):
         batch.outs.append(automation.Out(
-            room=room, message=message(companies, index, plan_.period),
+            room=room, message=message(companies, index, plan_.period, sign),
             company_ids=[c.id for c in companies],
             ref=f"week:{plan_.period}:{room}"))
     return batch

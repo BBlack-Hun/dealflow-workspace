@@ -371,6 +371,7 @@ def compose_message(
     file_links: Optional[str] = None,
     link_blocks: Optional[List[str]] = None,
     after_body: str = "",
+    footer: str = "",
 ) -> ComposeResult:
     """Assemble the final Kakao message text for one contact.
 
@@ -383,6 +384,10 @@ def compose_message(
 
     ``after_body`` 는 본문이 나간 뒤 같은 방에 **따로 한 통**으로 붙는다
     (`parts` 의 마지막). 비면 지금까지와 같다.
+
+    ``footer`` 는 서명이다 — 글 **맨 끝**(기업 목록 아래)에 빈 줄 하나 두고 붙는다.
+    `after_body` 가 있으면 그 한 통의 끝이다 — 메일은 통을 한 글로 잇기 때문에
+    본문 끝에 두면 서명이 글 가운데에 낀다. 비면 지금까지와 같다.
     """
     warnings: List[str] = []
     companies = companies or []
@@ -413,6 +418,13 @@ def compose_message(
             parts.append(f"{deal_numbers.label(idx)} {summary}")
 
     body = "\n".join(parts).strip()
+    # 안내문은 기업 목록 '위'에 놓인다 — 끝에 덧붙일 말을 거기 적으면 글 중간에 낀다.
+    after = render_template(after_body, contact, company_count=count).strip()
+    tail = render_template(footer, contact, company_count=count).strip()
+    if tail and after:
+        after = f"{after}\n\n{tail}"
+    elif tail:
+        body = f"{body}\n\n{tail}"
 
     # ── 여러 통으로 나눠 보내는 길 ─────────────────────────────────────
     #
@@ -434,8 +446,6 @@ def compose_message(
         if body:
             bubbles.append(body)
 
-    # 안내문은 기업 목록 '위'에 놓인다 — 끝에 덧붙일 말을 거기 적으면 글 중간에 낀다.
-    after = render_template(after_body, contact, company_count=count).strip()
     if after:
         bubbles = [b for b in (bubbles or [body]) if b] + [after]
 
