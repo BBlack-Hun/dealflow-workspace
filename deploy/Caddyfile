@@ -5,6 +5,16 @@
 #
 # {$DEALFLOW_DOMAIN} 은 .env 에서 온다 (예: dealflow.duckdns.org).
 
+# 앞단(Tailscale Funnel — `docker-compose.windows.yml`)이 https 를 끝내고 여기로 http 를
+# 넘길 때, 앞단이 붙인 X-Forwarded-Proto/For 를 믿어야 앱이 https 요청으로 본다(안 믿으면
+# 앱이 만드는 넘김 주소가 http 가 된다). 사설 대역에서 온 것만 믿는다 — 인터넷에서 바로
+# 받는 서버(OCI)에서는 그런 요청이 없어 달라지는 것이 없다.
+{
+	servers {
+		trusted_proxies static private_ranges
+	}
+}
+
 {$DEALFLOW_DOMAIN} {
 	encode gzip
 
